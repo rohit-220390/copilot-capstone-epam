@@ -16,10 +16,10 @@ A GitHub Copilot capstone project implementing an agentic SDLC workflow that det
 
 | Requirement | Notes |
 |-------------|-------|
-| [Node.js](https://nodejs.org/) 20.x+ | Matches `@types/node@^20` used across `package.json` / `bookstore-app/package.json` |
+| [Node.js](https://nodejs.org/) 20.x+ | Matches `@types/node@^20` used by this repository and the separate bookstore product package |
 | [VS Code](https://code.visualstudio.com/) 1.101+ | Required for GitHub Copilot Chat agent mode and remote MCP server support |
 | [GitHub Copilot](https://github.com/features/copilot) subscription + extension | Powers the agents, skills, prompts, and hooks under `.github/` |
-| A Jira instance (Cloud or Data Center/Server) with an issue you can read | Only needed to exercise the requirement-analysis step; the rest of the repo (tests, bookstore-app demo) works without it. This capstone's sample requirement lives at `https://jiraeu.epam.com/browse/EPMCDMETST-52015` (EPAM internal Jira Data Center) |
+| A Jira instance (Cloud or Data Center/Server) with an issue you can read | Only needed to exercise the requirement-analysis step; the SDLC tests and separately maintained bookstore product work without it. This capstone's sample requirement lives at `https://jiraeu.epam.com/browse/EPMCDMETST-52015` (EPAM internal Jira Data Center) |
 
 ## Quick Start (5 minutes)
 
@@ -30,7 +30,9 @@ npm install
 npm test
 ```
 
-If `npm test` passes (12 suites, ~63 tests), the core pipeline tooling is working correctly — no external credentials required for this step.
+Latest SDLC verification (2026-12-29) passed 20 suites / 209 tests; typecheck, build, and
+secret-scan also exited 0. These are SDLC-repository results, not product-browser coverage.
+No external credentials are required for the root test suite.
 
 ## Copilot Customization Mechanisms Used
 
@@ -64,8 +66,11 @@ src/
   security/      Secret scanning, log redaction, tool policy, hook scripts
   tokenomics/    Copilot OpenTelemetry ingestion, JSONL persistence, baseline token reports
 tests/           unit, integration, and security test suites
-bookstore-app/   Sample product built by the pipeline (see bookstore-app/README.md) — self-contained, own package.json/tests
 ```
+
+The standalone bookstore product is maintained in a **separate repository**, not in this tree:
+`C:\AI_Learning_EPAM\Capstone-Projects\bookstore-app`. Its README, package scripts, source, and
+tests live there.
 
 ## Setup
 
@@ -124,14 +129,20 @@ Use whichever path fits your available time and access:
 
 ### Option A — No Jira access needed (fastest, ~5 min)
 1. `npm install && npm test` at the repo root — confirms the pipeline tooling (normalization, change detection, documentation mapping, security hooks) all work, with real test output as evidence.
-2. Look at `bookstore-app/` — this is the actual feature (`EPMCDMETST-52015`, Non‑Fiction search filters) that the pipeline produced end-to-end from a Jira requirement. Source story: `https://jiraeu.epam.com/browse/EPMCDMETST-52015`. Run it standalone:
+2. Open the separate product repository at `C:\AI_Learning_EPAM\Capstone-Projects\bookstore-app`
+   (a sibling of this checkout) — it contains the standalone `EPMCDMETST-52015` product. Source
+   story: `https://jiraeu.epam.com/browse/EPMCDMETST-52015`. Run it from that repository:
    ```bash
-   cd bookstore-app
+   cd ../bookstore-app
    npm install
    npm test
    npm start   # starts the search API on http://localhost:3000
    ```
-3. Read `docs/requirements.md` → `docs/architecture.md` → `docs/design-review.md` → `docs/impl-plan.md` → `docs/documentation-map.md` → `docs/changelog.md` in order to see the full paper trail the agents produced for that one requirement.
+   Product commands/tests and root SDLC commands/tests are separate; see the product README for
+   its behavior and verification scope.
+3. Read `docs/requirements.md` → `docs/architecture.md` → `docs/design-review.md` →
+   `docs/impl-plan.md` → `docs/documentation-map.md` → `docs/changelog.md` for the SDLC
+   requirement trace and documentation history.
 
 ### Option B — Full pipeline walkthrough (requires a Jira issue + GitHub Copilot Chat)
 1. Complete `.env` setup (step 2 above) with a real Jira issue key. Set `JIRA_BASE_URL` to your instance's URL (e.g. `https://jiraeu.epam.com` for this capstone's own instance, or `https://your-domain.atlassian.net` for Cloud) — not the full issue URL.

@@ -11,6 +11,36 @@ Human-readable change summary for the Agentic SDLC Documentation Sync project.
 - Expanded snapshot differences to include root metadata, enforced orchestrator-only intended changes, and revalidated v2 reports from retained source evidence.
 - Enforced the D1 80% minimum coverage threshold across CLI, comparison APIs and saved-report validation.
 
+### Documentation sync — EPMCDMETST-52015 (TASK-012, post-verification)
+- Updated the external product README and changelog with current filters, sort/pagination and API
+  behavior; URL-first `bs` snapshot precedence; visible-URL privacy risks; guarded persistence
+  limits; and the existing in-memory/no-database catalog boundary.
+- Corrected product README guidance: Clear All clears filters and preserves sorting; replaced the
+  incorrect “persistence only on initial category load” statement with actual complete-snapshot
+  URL/local-storage behavior and residual limitations.
+- Corrected root README references that implied the standalone product lives in this repository;
+  it is at the separate `C:\AI_Learning_EPAM\Capstone-Projects\bookstore-app` path. Updated its
+  root-suite count as well.
+- Recorded earlier reported verification without extending its scope: product 13 suites / 142
+  tests passed (Jest reported a force-exited worker), with typecheck/server build/browser build exit 0;
+  SDLC 20 suites / 209 tests passed, with typecheck/build/secret-scan exit 0. Chrome
+  159.0.8154.113 was tested for this benchmark only. The product changelog and README list
+  observed scenarios and unverified browser cases; they make no whole-story acceptance,
+  release-readiness, privacy-signoff, or general browser-support claim.
+- Later targeted product verification passed 14 suites / 156 tests; typecheck and both builds
+  exited 0. The three review fixes cover empty-result page-range recovery, disabled pagination
+  during loading/errors with Retry available, and per-category rejection of malformed legacy
+  storage. A targeted Chrome 159 browser rerun exercised these fixes, including a simulated 503
+  and retry; unchanged journeys rely on earlier evidence. Chrome is benchmark scope only.
+- Historical product changelog entries were retained. The misleading README claims were
+  reworded (not silently erased); no requirement, architecture, design-review, Tokenomics,
+  source, test, or configuration files were changed.
+
+### Documentation sync — EPMCDMETST-52015 (read-only product inspection)
+- Inspected the existing standalone bookstore product at `C:\AI_Learning_EPAM\Capstone-Projects\bookstore-app`, clean commit `d94751aa6cfe8248594780153e24d6c132c2b8fd`; clarified that it is external to this SDLC repository.
+- Updated the architecture/review and documentation map to distinguish observed implementation from proposed, unapproved changes. Marked the prior new-in-repository implementation plan superseded and not executable.
+- No product source, tests, configuration, or README were changed. No product tests/builds were run. DESIGN_APPROVAL remains pending.
+
 ## [Unreleased] - 2026-12-13
 
 ### Added - Tokenomics Phase 1 (no Jira ID assigned)
@@ -34,6 +64,9 @@ Human-readable change summary for the Agentic SDLC Documentation Sync project.
 
 ### Added - EPMCDMETST-52015: Sorting Support for Non-Fiction Filters
 **Scenario: "Filtering works with sorting"**
+
+> Historical changelog entry. Its test and coverage figures are retained as originally recorded;
+> they were not rerun or independently verified during the 2026-12-29 documentation inspection.
 
 #### Core Data Model
 - Extended `Book` interface with `price: number` field for sorting by price
