@@ -6,6 +6,8 @@ coverage/
 .env.local
 .env.*.local
 .github/workflow-state/
+tokenomics/data/
+tokenomics/reports/
 *.log
 .DS_Store
 Thumbs.db

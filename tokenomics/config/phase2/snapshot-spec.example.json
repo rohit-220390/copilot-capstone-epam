@@ -1,0 +1,48 @@
+{
+  "roots": [
+    {
+      "name": "sdlc",
+      "role": "orchestrator",
+      "path": "C:/AI_Learning_EPAM/Capstone-Projects/v2-runs/RUN_ID/sdlc",
+      "files": [
+        ".github/agents/**",
+        ".github/skills/**",
+        ".github/instructions/**",
+        ".github/prompts/**",
+        ".github/hooks/**",
+        ".github/copilot-instructions.md",
+        ".vscode/mcp.json",
+        "package.json",
+        "package-lock.json"
+      ]
+    },
+    {
+      "name": "product",
+      "role": "product",
+      "path": "C:/AI_Learning_EPAM/Capstone-Projects/v2-runs/RUN_ID/product",
+      "files": ["package.json", "package-lock.json"]
+    },
+    {
+      "name": "tooling",
+      "role": "tooling",
+      "path": "../../..",
+      "files": ["src/tokenomics/**", "tokenomics/config/**", "package.json", "package-lock.json"]
+    }
+  ],
+  "settings": {
+    "path": "C:/Users/USER_NAME/AppData/Roaming/Code/User/settings.json",
+    "keys": [
+      "github.copilot.chat.otel.enabled",
+      "github.copilot.chat.otel.exporterType",
+      "github.copilot.chat.otel.captureContent",
+      "github.copilot.chat.otel.captureIdentity",
+      "chat.agentHost.otel.enabled",
+      "chat.agentHost.otel.exporterType",
+      "chat.agentHost.otel.captureContent"
+    ]
+  },
+  "declared": {
+    "chatModelSelection": "REPLACE_BEFORE_CAPTURE",
+    "vscodeVersion": "REPLACE_BEFORE_CAPTURE"
+  }
+}

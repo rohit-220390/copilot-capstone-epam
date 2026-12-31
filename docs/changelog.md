@@ -4,6 +4,32 @@ Human-readable change summary for the Agentic SDLC Documentation Sync project.
 
 <!-- Entries added by the PR Agent -->
 
+## [Unreleased] - 2026-12-29
+
+### Fixed - Clean Baseline v2 review remediation
+- Added explicit v2/legacy comparison modes, required complete v2 reproducibility metadata, and labelled historical report output as unverified.
+- Expanded snapshot differences to include root metadata, enforced orchestrator-only intended changes, and revalidated v2 reports from retained source evidence.
+- Enforced the D1 80% minimum coverage threshold across CLI, comparison APIs and saved-report validation.
+
+## [Unreleased] - 2026-12-13
+
+### Added - Tokenomics Phase 1 (no Jira ID assigned)
+- `src/tokenomics/`: ingestion of GitHub Copilot OpenTelemetry spans (Copilot file-exporter JSONL and OTLP/JSON), metadata-only normalization, trace-based agent attribution, append-only JSONL persistence, immutable baselines, baseline reports and configurable pricing.
+- `npm run tokenomics -- ingest | report | baseline` CLI.
+- Missing telemetry is persisted and reported as unavailable — never estimated or counted as zero.
+- Repository tests use synthetic fixtures only. See `docs/tokenomics.md`.
+
+### Changed - Tokenomics Agent Host telemetry compatibility
+- Parser supports the VS Code Agent Host file format:
+  - typed `span`/`metric` records
+  - flat `parentSpanId`, with `parentSpanContext` fallback
+  - epoch-millisecond timestamps alongside HrTime
+  - untyped `vscode.*` session/timing spans
+- New measurements: `gen_ai.usage.cache_write.input_tokens` (kept separate from cache creation) and `gen_ai.usage.reasoning.output_tokens`. Both are reported as subsets and never added to the totals.
+- Agent attribution exposes an explicit `<agent-name>:` description prefix as a display name, keeping the opaque runtime id. Agent rows reference their model-call records and reconcile against the `invoke_agent` runtime aggregate without double counting.
+- Persisted `spanName` is rebuilt from allow-listed fields, so raw span names can no longer leak dropped attribute values.
+- Record `schemaVersion` is now 2; older records are ignored on read and replaced by re-ingesting.
+
 ## [Unreleased] - 2026-08-25
 
 ### Added - EPMCDMETST-52015: Sorting Support for Non-Fiction Filters
@@ -50,3 +76,21 @@ Human-readable change summary for the Agentic SDLC Documentation Sync project.
 - Sort options identical for Fiction and Non-Fiction categories (parity requirement)
 - Sorting operates on filtered result set, not full catalog
 - Page resets to 1 when sort changes (same behavior as filter changes)
+
+
+## [Unreleased] - 2026-12-29
+
+### Documentation — Tokenomics Phase 2 (P2-TASK-008)
+- Recorded the plan and comparison policy approved by the user in direct chat on 2026-12-29.
+- Documented experiment, manifest, annotation and report storage; mapping and CLI usage; integrity
+  states, missing-value rules, the provisional baseline, synthetic example and limitations.
+- Preserved the Phase 1 and historical documentation. No actual optimization savings are claimed.
+- The delivered behavior includes recording comparison results in experiments and
+  retaining all text report sections without difference or savings figures for non-comparable runs.
+
+
+## [Unreleased] - 2026-12-29
+
+### Documentation - Clean Baseline v2 (V2-TASK-004)
+- Documented snapshot capture and verification, full v2 manifest and experiment changes, integrity and eligibility rules, and the separately approved clean-worktree and isolated-telemetry procedure.
+- Recorded the infrastructure-only dirty-tree smoke result and remaining reproducibility limitations; no v2 benchmark or savings is claimed.

@@ -1,0 +1,17 @@
+{
+  "source": "session agent list; plain-name IDs explicitly preserved",
+  "mappings": [
+    { "runtimeId": "vscode-agent-f0cccff78430b9e3a57f0dad6d1f1f45b114fab3", "logicalAgent": "sdlc-orchestrator" },
+    { "runtimeId": "vscode-agent-0e297f3b49765f3b51361c759ad3fe760993b83c", "logicalAgent": "implementation" },
+    { "runtimeId": "vscode-agent-28de092cb1d85f5576e05b06587e332806d28bc6", "logicalAgent": "code-review" },
+    { "runtimeId": "vscode-agent-60601ff0468c26e47d8a79b54bb3ed80594053ae", "logicalAgent": "documentation" },
+    { "runtimeId": "vscode-agent-de271ad6e929b9042cd6507fa7f340020bcd1ab1", "logicalAgent": "test-verification" },
+    { "runtimeId": "architecture", "logicalAgent": "architecture" },
+    { "runtimeId": "design-review", "logicalAgent": "design-review" },
+    { "runtimeId": "documentation", "logicalAgent": "documentation" },
+    { "runtimeId": "implementation", "logicalAgent": "implementation" },
+    { "runtimeId": "planning", "logicalAgent": "planning" },
+    { "runtimeId": "requirement-analyst", "logicalAgent": "requirement-analyst" },
+    { "runtimeId": "test-verification", "logicalAgent": "test-verification" }
+  ]
+}

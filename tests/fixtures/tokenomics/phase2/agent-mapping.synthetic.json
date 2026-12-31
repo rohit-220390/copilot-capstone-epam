@@ -1,0 +1,7 @@
+﻿{
+  "source": "synthetic test fixture only",
+  "mappings": [
+    { "runtimeId": "opaque-runtime-1", "logicalAgent": "synthetic-agent" },
+    { "runtimeId": "opaque-runtime-2", "logicalAgent": "synthetic-agent" }
+  ]
+}
