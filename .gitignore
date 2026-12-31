@@ -10,3 +10,8 @@ coverage/
 .DS_Store
 Thumbs.db
 
+# Version Copilot customizations even if a user-global ignore excludes them
+!.github/agents/*
+!.github/prompts/*
+!.github/skills/*
+!.github/instructions/*
