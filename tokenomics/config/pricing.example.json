@@ -1,0 +1,7 @@
+{
+  "pricingSource": "REPLACE-WITH-APPROVED-SOURCE (URL or contract reference)",
+  "effectiveDate": "2026-01-01",
+  "currency": "USD",
+  "owner": "REPLACE-WITH-PRICING-OWNER",
+  "entries": []
+}

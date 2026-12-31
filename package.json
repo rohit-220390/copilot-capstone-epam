@@ -13,7 +13,9 @@
     "test:security": "jest --testPathPattern=tests/security",
     "lint": "eslint src/ tests/",
     "secret-scan": "tsx src/security/secret-scan-cli.ts",
-    "analyze-requirement": "tsx src/requirement/analyze-requirement-cli.ts"
+    "analyze-requirement": "tsx src/requirement/analyze-requirement-cli.ts",
+    "tokenomics": "tsx src/tokenomics/tokenomics-cli.ts",
+    "tokenomics:optimize": "tsx src/tokenomics/optimization/optimization-cli.ts"
   },
   "devDependencies": {
     "@types/jest": "^29.5.12",

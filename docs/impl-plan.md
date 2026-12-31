@@ -276,3 +276,274 @@ TASK-010 (original six acceptance tests)
 - **Clear All Filters clears sort (DR-017)** approved by product owner: TASK-022 resets sort to undefined/relevance alongside clearing filters. This interpretation is confirmed; no separate sort persistence needed.
 - **Stable sort requirement (DR-015)**: TASK-017 relies on ES2019+ stable `Array.sort()`. Verify Node version >= 12 in `bookstore-app/package.json` engines field; TypeScript target should be ES2019+ in tsconfig.json.
 - **Sort option parity (DR-012)**: Fiction and Non-Fiction must have identical sort options. TASK-016 uses the same shared-catalog pattern as filters; test coverage required per DR-012 acceptance criteria.
+
+---
+
+# Tokenomics Phase 2 — Optimization and Efficiency Framework
+
+> **Source and approval:** User direct chat request of 2026-12-29 (`Phase 2 Implementation — Tokenomics Optimization and Efficiency Framework`). The plan and its comparison policy were approved by the user on 2026-12-29, after P2-TASK-001 and unverified code for P2-TASK-002..007 had already been written without that approval; the existing code is to be reviewed against this plan and retained. No Jira ID is assigned; do not infer or assign a Jira identifier.
+
+## Scope and Source Requirements
+
+Phase 2 adds an evidence-based experiment, comparison, and recommendation framework around the existing Phase 1 telemetry and immutable baselines.
+
+- `P2-REQ-001`: Persist experiment data and run manifests in JSON, with atomic updates and no overwrite behavior.
+- `P2-REQ-002`: Use explicit agent mappings and model normalization rules; preserve original telemetry values and never infer mappings.
+- `P2-REQ-003`: Compute workflow, agent, and model efficiency metrics and derive delegations only from span ancestry.
+- `P2-REQ-004`: Compare measured runs with integrity classification and prohibit unsupported savings claims or invalid denominators.
+- `P2-REQ-005`: Generate evidence-based recommendations and human-readable JSON/CLI reports.
+- `P2-REQ-006`: Add the Phase 2 CLI and configuration surface.
+- `P2-REQ-007`: Add synthetic-fixture tests and complete typecheck/build verification.
+- `P2-REQ-008`: Document Phase 2 behavior and the changelog entry.
+
+## Constraints and Boundaries
+
+- Use TypeScript only; no database and no new dependencies.
+- New implementation code is permitted only under `src/tokenomics/optimization/`.
+- Phase 1 source files and immutable baselines are unchanged.
+- JSON storage/reporting only, with atomic updates and no overwrite.
+- No token estimation; use only measured or Phase 1-derived values.
+- No prompt, response, identity, or secret capture.
+- No changes to agents, prompts, skills, instructions, hooks, or runtime customization.
+- No Phase 3 scoring or readiness/quality scoring.
+- P2 implementation is by the implementation agent; P2-TASK-008 documentation is by the documentation agent.
+
+## Ordered Tasks
+
+### P2-TASK-001 — Experiment store, run manifest, and baseline annotation
+
+- **Dependencies**: None
+- **Requirement Reference**: `P2-REQ-001`
+- **Expected files**: `src/tokenomics/optimization/experiment-store.ts`, `src/tokenomics/optimization/run-manifest.ts`, `src/tokenomics/optimization/model.ts`; `tokenomics/data/experiments/*.json`; `tokenomics/data/manifests/*.json`
+- **Work**: Implement create-only experiment and run-manifest records in JSON. Use temporary files and atomic replacement for writes; reject duplicate keys and existing immutable outputs. Baselines are referenced/annotated, never mutated or overwritten.
+- **Acceptance Criteria**:
+  1. Records are valid JSON and atomic writes leave no partial JSON.
+  2. Existing experiment, manifest, and immutable baseline files are not overwritten.
+  3. Duplicate/corrupt existing JSON returns an explicit conflict/error.
+  4. Baseline annotation records the baseline reference without modifying it.
+- **Complexity**: Medium
+- **External or Human Decisions**: None.
+
+### P2-TASK-002 — Explicit agent mapping and model normalization
+
+- **Dependencies**: P2-TASK-001
+- **Requirement Reference**: `P2-REQ-002`
+- **Expected files**: `src/tokenomics/optimization/agent-mapping.ts`, `src/tokenomics/optimization/model-normalization.ts`; `tokenomics/config/phase2/agent-mapping.example.json`, `tokenomics/config/phase2/model-normalization.example.json`
+- **Work**: Add strict exact-match configuration for workflow-agent mapping and request/response model normalization. Preserve original telemetry names; unknown or ambiguous values remain unmapped/unrecognized. No inference from prompts, names, files, or ordering.
+- **Acceptance Criteria**:
+  1. Only explicit exact configuration matches produce mappings or normalization.
+  2. Originals are retained in output alongside normalized values.
+  3. Unknown values are clearly unmapped/unrecognized, never guessed.
+- **Complexity**: Medium
+- **External or Human Decisions**: Mapping values may be human supplied, but no implementation-time inference is used.
+
+### P2-TASK-003 — Metrics and context-efficiency analysis
+
+- **Dependencies**: P2-TASK-001, P2-TASK-002
+- **Requirement Reference**: `P2-REQ-003`
+- **Expected files**: `src/tokenomics/optimization/metrics.ts`, `src/tokenomics/optimization/context-efficiency.ts`, `src/tokenomics/optimization/analysis.ts`
+- **Work**: Aggregate measured input, output, cache, reasoning, and total-token values by workflow, mapped agent, and normalized model. Derive delegation counts only from span parent ancestry and invoke-agent/self-invoke evidence. Calculate context efficiency only from measured fields.
+- **Acceptance Criteria**:
+  1. Workflow, agent, and model rows show measured count, unavailable count, and completeness.
+  2. Missing values are null/unavailable; only measured zero is zero.
+  3. Broken/cyclic/missing ancestry is reported and not guessed.
+  4. Missing data or zero denominators produce null, never estimated savings or ratios.
+- **Complexity**: High
+- **External or Human Decisions**: None.
+
+### P2-TASK-004 — Comparison engine with integrity checks
+
+- **Dependencies**: P2-TASK-001, P2-TASK-002, P2-TASK-003
+- **Requirement Reference**: `P2-REQ-004`
+- **Expected files**: `src/tokenomics/optimization/comparison.ts`, `src/tokenomics/optimization/integrity.ts`
+- **Work**: Compare baseline and experiment scope using measured values. Emit exactly `comparable`, `comparable-with-caveats`, or `not-comparable`, with reasons/caveats. Use null for missing data or zero denominators. `comparable`: report measured token savings and percentage. `comparable-with-caveats`: report the observed token difference and percentage, labelled "Observed difference — not attributable to optimization". `not-comparable`: explain the reasons and claim no savings.
+- **Acceptance Criteria**:
+  1. Every comparison identifies one of the three exact integrity states and explains it.
+  2. Savings are emitted only for `comparable` results with valid measured data.
+  3. Missing data and zero denominators are null, not zero or a fabricated percentage.
+  4. Caveated comparisons show only the labelled observed difference; not-comparable comparisons show reasons only; neither claims savings.
+  5. Scope/baseline/manifest mismatches prevent automatic comparability.
+- **Complexity**: High
+- **External or Human Decisions**: None.
+
+### P2-TASK-005 — Evidence-based recommendations and JSON/CLI reports
+
+- **Dependencies**: P2-TASK-003, P2-TASK-004
+- **Requirement Reference**: `P2-REQ-005`
+- **Expected files**: `src/tokenomics/optimization/recommendations.ts`, `src/tokenomics/optimization/report.ts`, `src/tokenomics/optimization/report-formatter.ts`
+- **Work**: Generate recommendations only from measured evidence and comparison integrity. Include supporting metric references and caveats. Produce deterministic JSON and concise CLI reports that distinguish measured, unavailable, caveated, and unsupported results.
+- **Acceptance Criteria**:
+  1. Recommendations include evidence references or are omitted/blocked.
+  2. Unsupported recommendations are not presented as facts.
+  3. JSON and CLI reports use the same decisions and null/unavailable semantics.
+  4. No missing or zero-denominator value is rendered as zero savings.
+- **Complexity**: High
+- **External or Human Decisions**: None.
+
+### P2-TASK-006 — Optimization CLI and Phase 2 configuration
+
+- **Dependencies**: P2-TASK-001, P2-TASK-002, P2-TASK-004, P2-TASK-005
+- **Requirement Reference**: `P2-REQ-006`
+- **Expected files**: `src/tokenomics/optimization/optimization-cli.ts`, `package.json`, `tokenomics/config/phase2/agent-mapping.example.json`, `tokenomics/config/phase2/model-normalization.example.json`
+- **Work**: Add CLI commands for experiment/manifest creation, analysis, comparison, and reporting. Add an npm script. Keep config under `tokenomics/config/phase2/` and validate all inputs before writes.
+- **Acceptance Criteria**:
+  1. `src/tokenomics/optimization/optimization-cli.ts` is the Phase 2 CLI entry point.
+  2. An npm script invokes it.
+  3. CLI writes are atomic and reject invalid/ambiguous config without partial output.
+  4. Existing agents/prompts/skills/instructions/hooks and Phase 1 CLI behavior are unchanged.
+- **Complexity**: Medium
+- **External or Human Decisions**: Human-provided telemetry/config is external input.
+
+### P2-TASK-007 — Synthetic tests, typecheck, and build
+
+- **Dependencies**: P2-TASK-001 through P2-TASK-006
+- **Requirement Reference**: `P2-REQ-007`
+- **Expected files**: `tests/unit/tokenomics-optimization/*.test.ts`, `tests/fixtures/tokenomics/phase2/*.json`; no new runtime dependency; scoped edits to `jest.config.mjs`, `tsconfig.json`, or `tsconfig.build.json` only if required.
+- **Work**: Add synthetic fixtures for measured/missing/zero-denominator/mismatch/caveat cases. Test no-overwrite, exact mapping, ancestry delegation, integrity, null handling, recommendations, and report parity. Run typecheck and build.
+- **Acceptance Criteria**:
+  1. Fixtures contain no real prompts, responses, identities, secrets, or credentials.
+  2. Tests prove atomic/no-overwrite behavior and that unknown identities are unmapped.
+  3. Tests prove three integrity states and no savings claim for caveated/not-comparable cases.
+  4. Tests prove missing/zero-denominator values are null and delegation is ancestry-only.
+  5. Repository typecheck and build succeed.
+- **Complexity**: High
+- **External or Human Decisions**: None.
+
+### P2-TASK-008 — Tokenomics and changelog documentation
+
+- **Dependencies**: P2-TASK-005, P2-TASK-006, P2-TASK-007
+- **Requirement Reference**: `P2-REQ-008`
+- **Expected files**: `docs/tokenomics.md`, `docs/changelog.md`
+- **Work**: Document Phase 2 storage, manifests, mapping/normalization, metrics, integrity, recommendations, CLI/config, null behavior, limits, and privacy. Add the changelog entry after implementation verification; preserve existing Phase 1 and historical content.
+- **Acceptance Criteria**:
+  1. Direct-chat approval is recorded exactly as approved by the user on 2026-12-29.
+  2. Atomic/no-overwrite JSON, exact integrity states, and no-savings/no-estimation rules are documented.
+  3. CLI/config and synthetic test scope are documented.
+  4. No Phase 3 scoring or prompt/response/identity capture claim is introduced.
+  5. Existing documentation is preserved.
+- **Complexity**: Low
+- **External or Human Decisions**: Documentation reconciliation follows verified implementation.
+
+## Dependency Graph
+
+```text
+P2-TASK-001 -> P2-TASK-002 -> P2-TASK-003 -> P2-TASK-004 -> P2-TASK-005
+             \                                      |
+             +-> P2-TASK-003                        +-> P2-TASK-006
+P2-TASK-005 + P2-TASK-006 -> P2-TASK-007 -> P2-TASK-008
+```
+
+P2-TASK-001 and P2-TASK-002 establish persistence and identity semantics. P2-TASK-003 feeds comparison and recommendations. P2-TASK-004 gates savings claims and precedes reporting. P2-TASK-007 verifies implementation, and P2-TASK-008 follows successful verification.
+
+## Agent Ownership
+
+- **Implementation agent**: P2-TASK-001 through P2-TASK-007.
+- **Documentation agent**: P2-TASK-008.
+
+## External Resources and Human Decisions
+
+- No Jira ID or Jira credential is assigned or required.
+- No database, external API, new dependency, credential, or service is required.
+- Optional mapping/normalization configuration must be explicitly supplied or fail safely; it must not be inferred.
+- Human-provided telemetry/runs are external inputs, not synthetic fixtures.
+- No Phase 3 scoring or release decision is authorized.
+
+## Clean Baseline v2 (Phase 2 final infrastructure enhancement)
+
+### Approval, authorization, and scope
+
+- **Status**: APPROVED by the human on 2026-12-29: "I approve the Clean Baseline v2 implementation plan with the following decisions and adjustments". Implementation is authorized.
+- Benchmark worktrees and the six benchmark executions are **not authorized** and require separate approval. No commit, push, merge, or rebase is authorized. Nothing is pushed without explicit approval; preserve the original working tree.
+- This is the final Phase 2 infrastructure enhancement. TypeScript only; no database. Do not change Phase 1 files or data, telemetry collection, or SDLC agents, prompts, skills, instructions, or hooks.
+- After infrastructure is implemented, tested, approved, and all six runs are completed and validated, declare Phase 2 complete and frozen. Thereafter, only critical defect fixes are in scope. Produce a final Phase 2 completion report covering actual results, token savings, comparison validity, measurement coverage, and quality evidence. Phase 3 is separate and is not implemented here.
+
+### Approved benchmark decisions
+
+- **D1 - Metric-specific eligibility**: Input and output eligibility are independent. Failed-call missing tokens may be excluded, with failure counts and measurement coverage reported. Label eligible values "Measured successful-call token savings"; never call them total workflow savings when failed calls lack measurements. A material difference in missing/failure counts removes eligibility. Cache-read, cache-write, and reasoning are independent metrics and do not invalidate input/output eligibility. Retain all existing strict safeguards and existing rating meanings.
+- **D2 - Benchmark endpoint**: End the benchmark at draft PR creation. Record draft PR creation, human review, approval/rejection, merge status, and external blockers separately.
+- **D3 - Git baseline and preservation**: Use a dedicated benchmark base branch at product commit `d94751a`. Nothing is pushed without explicit approval; preserve the original working tree.
+- **D4 - Runs and reporting**: Three baseline and three optimized runs; keep task, acceptance criteria, commits, scope, model configuration, agent scope, and telemetry mechanism identical. Each run starts with a fresh clean state and session. Report all six runs individually, plus averages and variability; do not cherry-pick. Account for Jira/GitHub side effects.
+- **D5 - Telemetry output**: Use a separate telemetry output file per run, containing only that execution. Do not change the collection mechanism.
+- **D6 - Configuration snapshots**: Use local, git-ignored snapshots from an explicit allow-list and include file hashes. Exclude credentials, keys, tokens, identity, user memory/personal instructions, prompts/responses content, workflow state, and audit logs.
+
+### Ordered implementation tasks
+
+#### V2-TASK-001 - Configuration snapshot capture and independent verification
+
+- **Dependencies**: None
+- **Requirement Reference**: D3, D6
+- **Expected files**: `src/tokenomics/optimization/config-snapshot.ts`, `src/tokenomics/optimization/optimization-cli.ts` (`snapshot capture|verify` subcommands), tests.
+- **Work**: Implement an explicit allow-list specification with roots tagged `orchestrator`, `product`, or `tooling`, and files specified as exact paths or `dir/**`. Enforce a hard deny list and secret scan that aborts capture; reject symlinks and path traversal. Permit only allow-listed settings keys and no outfile keys. Capture create-only snapshots with retained copies, a full SHA-256 manifest, deterministic content-only fingerprint, and per-root git commit/dirty state. Support independent verification and diff.
+- **Acceptance Criteria**:
+  1. Snapshot capture accepts only the declared roots and exact-path/glob allow-list; denied, secret-bearing, symlinked, or traversal paths abort capture.
+  2. Only allow-listed settings keys are accepted; outfile keys are rejected.
+  3. Capture is create-only and retains copies; the manifest includes a SHA-256 hash for every captured file and each root's git commit/dirty state.
+  4. The fingerprint is deterministic and based on content only.
+  5. `snapshot verify` independently verifies hashes/fingerprint and reports differences without modifying the snapshot.
+  6. Tests cover allowed and denied paths, secret-scan abort, traversal/symlink rejection, no overwrite, fingerprint determinism, verification, and diff.
+- **Complexity**: High
+- **External or Human Decisions**: Explicit snapshot allow-list/settings are required input; benchmark worktrees/runs remain separately unauthorized.
+
+#### V2-TASK-002 - Reproducibility manifest, integrity, eligibility, and run statistics
+
+- **Dependencies**: V2-TASK-001
+- **Requirement Reference**: D1, D2, D3, D4, D5, D6
+- **Expected files**: `src/tokenomics/optimization/*`, `tests/unit/tokenomics-optimization/*`.
+- **Work**: Add an optional `reproducibility` block to the run manifest while keeping existing manifests valid. Implement integrity checks for snapshot verification, launch/completion drift, only declared intended configuration changes, pinned mappings, telemetry window, and quality evidence. Apply D1 metric-specific eligibility; report successful-call figures, per-run results, and mean/minimum/maximum/sample standard deviation per side. Provide formatter and tests. Preserve benchmark rules: six runs with identical declared scope/configuration and fresh clean state/session per run, separate per-run telemetry output, report every run without cherry-picking, end at draft PR creation, record review/approval/rejection/merge/external blockers separately, and account for Jira/GitHub side effects.
+- **Acceptance Criteria**:
+  1. Existing run manifests without `reproducibility` remain valid; populated blocks are validated.
+  2. Integrity checks detect snapshot, launch/completion drift, undeclared configuration changes, mapping, telemetry-window, or quality-evidence problems.
+  3. Input and output eligibility are independent; missing/failure counts and coverage are reported, material count differences disqualify eligibility, and cache-read/cache-write/reasoning do not invalidate input/output.
+  4. Eligible savings are labelled "Measured successful-call token savings"; missing failed-call measurements are never represented as total workflow savings. Existing strict safeguards and rating meanings are preserved.
+  5. Reports expose each run and mean/minimum/maximum/sample standard deviation for each side, with no cherry-picking or omission of runs.
+  6. Tests cover optional-manifest compatibility, integrity failures, D1 eligibility and labels, per-run telemetry isolation, draft-PR endpoint/status recording, and statistics.
+- **Complexity**: High
+- **External or Human Decisions**: Benchmark worktrees and all six executions require separate approval; benchmark execution is not authorized by this plan approval.
+
+#### V2-TASK-003 - Code review and fixes
+
+- **Dependencies**: V2-TASK-002
+- **Requirement Reference**: D1, D2, D3, D4, D5, D6
+- **Expected files**: Files changed by V2-TASK-001 and V2-TASK-002.
+- **Work**: Review the snapshot, manifest, integrity, eligibility, reporting, and test implementation against the approved decisions and frozen scope; fix identified defects.
+- **Acceptance Criteria**:
+  1. Review findings are resolved or explicitly documented as blockers; no unresolved finding is treated as approval.
+  2. Implementation conforms to D1-D6 and introduces none of the prohibited Phase 1, telemetry-collection, or SDLC changes.
+  3. Benchmark worktrees and executions remain gated on separate approval.
+- **Complexity**: Medium
+- **External or Human Decisions**: Human approval is required before benchmark worktrees or executions.
+
+#### V2-TASK-004 - Procedure, rules, and example snapshot specification
+
+- **Dependencies**: V2-TASK-003
+- **Requirement Reference**: D1, D2, D3, D4, D5, D6
+- **Expected files**: `docs/tokenomics.md`, `docs/changelog.md`, `tokenomics/config/phase2/snapshot-spec.example.json`.
+- **Work**: Document the approved procedure and rules; add the example snapshot specification.
+- **Acceptance Criteria**:
+  1. Documentation records the approval status, separate approval gate for benchmark worktrees and six runs, and no-push/no-commit/merge/rebase restrictions.
+  2. Documentation specifies D1-D6, snapshot capture/verification, per-run telemetry isolation, integrity checks, report fields, and draft-PR endpoint/status tracking.
+  3. The example snapshot spec demonstrates explicit roots/roles and exact-path or `dir/**` allow-listing without credentials, secrets, excluded content, or outfile keys.
+  4. Existing Phase 1 content and the protected scope remain unchanged.
+- **Complexity**: Medium
+- **External or Human Decisions**: Benchmark execution requires separate approval; documentation does not grant it.
+
+#### V2-TASK-005 - Full verification and protected-file hash check
+
+- **Dependencies**: V2-TASK-004
+- **Requirement Reference**: D1, D2, D3, D4, D5, D6
+- **Expected files**: Tests and TypeScript/build outputs as applicable; protected-file hash-check evidence.
+- **Work**: Run full tests, typecheck, and build; perform the protected-file hash check.
+- **Acceptance Criteria**:
+  1. Full test suite, typecheck, and build succeed.
+  2. Protected-file hashes confirm no unauthorized Phase 1 files/data, telemetry collection, or SDLC agents/prompts/skills/instructions/hooks were changed.
+  3. Verification results are recorded; any failure or hash mismatch blocks approval/completion.
+  4. This verification does not execute benchmark runs or authorize benchmark worktrees.
+- **Complexity**: High
+- **External or Human Decisions**: Human approval is required for benchmark worktrees and all six executions; no such approval is included here.
+
+### Dependency order
+
+```text
+V2-TASK-001 -> V2-TASK-002 -> V2-TASK-003 -> V2-TASK-004 -> V2-TASK-005
+```
+

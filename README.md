@@ -62,6 +62,7 @@ src/
   documentation-sync/  Requirement-to-artifact mapping & impact analysis
   validation/    Documentation quality checks
   security/      Secret scanning, log redaction, tool policy, hook scripts
+  tokenomics/    Copilot OpenTelemetry ingestion, JSONL persistence, baseline token reports
 tests/           unit, integration, and security test suites
 bookstore-app/   Sample product built by the pipeline (see bookstore-app/README.md) — self-contained, own package.json/tests
 ```
@@ -112,6 +113,8 @@ When you see this, stop and fill in the missing value(s) in `.env` (using the ch
 | `npm run test:security` | Secret scanning / redaction / tool-policy tests |
 | `npm run secret-scan` | Scan the repository for credential patterns |
 | `npx tsx src/requirement/analyze-requirement-cli.ts --source jira --id <KEY>` | Fetch, normalize, diff, and write a requirement to `docs/requirements.md` |
+| `npx tsx src/tokenomics/tokenomics-cli.ts ingest --file <spans.jsonl>` | Ingest Copilot OpenTelemetry spans (actual token usage only) — see `docs/tokenomics.md` |
+| `npx tsx src/tokenomics/tokenomics-cli.ts report [--pricing <file>]` | Baseline token/agent/model report; missing telemetry is shown as `unavailable` |
 
 > On Windows PowerShell, invoke the CLI directly with `npx tsx ...` rather than `npm run ... -- --flag value` — npm does not reliably forward flags after `--` in PowerShell.
 
