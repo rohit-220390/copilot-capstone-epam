@@ -17,13 +17,17 @@ describe("Phase 2 explicit mapping (synthetic only)", () => {
     expect(resolveAgent(null, mapping)).toBeNull();
     expect(() => validateAgentMapping({ source: "synthetic", mappings: [mapping.mappings[0], mapping.mappings[0]] })).toThrow(/Duplicate mapping/);
   });
-  it("preserves original model names and marks unmatched names unrecognized", () => {
+  it("distinguishes explicit aliases, configured canonical names, unmapped and unavailable names", () => {
     const config = validateModelNormalization({ rules: [{ alias: "synthetic-a", canonical: "synthetic-canonical", source: "synthetic source" }] });
-    expect(normalizeModel("synthetic-a", config)).toEqual({ original: "synthetic-a", normalized: "synthetic-canonical", recognized: true });
-    for (const cfg of [undefined, { rules: [] }, config]) {
-      expect(normalizeModel("synthetic-b", cfg)).toEqual({ original: "synthetic-b", normalized: "synthetic-b", recognized: false });
+    expect(normalizeModel("synthetic-a", config)).toEqual({ original: "synthetic-a", normalized: "synthetic-canonical", recognized: true, status: "normalized" });
+    expect(normalizeModel("synthetic-canonical", config)).toEqual({ original: "synthetic-canonical", normalized: "synthetic-canonical", recognized: true, status: "canonical" });
+    expect(normalizeModel("synthetic-b")).toEqual({ original: "synthetic-b", normalized: "synthetic-b", recognized: null, status: "unconfigured" });
+    for (const cfg of [{ rules: [] }, config]) {
+      expect(normalizeModel("synthetic-b", cfg)).toEqual({ original: "synthetic-b", normalized: "synthetic-b", recognized: false, status: "unmapped" });
     }
-    expect(normalizeModel(null, config)).toEqual({ original: null, normalized: null, recognized: false });
+    expect(normalizeModel(null, config)).toEqual({ original: null, normalized: null, recognized: null, status: "missing" });
+    expect(normalizeModel("synthetic-canonical", { rules: [{ alias: "synthetic-canonical", canonical: "synthetic-canonical", source: "synthetic" }] }).status).toBe("canonical");
+    expect(normalizeModel("synthetic-canonical", { rules: [...config.rules, { alias: "synthetic-canonical", canonical: "other-canonical", source: "synthetic" }] }).normalized).toBe("other-canonical");
     expect(() => validateModelNormalization({ rules: [config.rules[0], config.rules[0]] })).toThrow(/Duplicate model alias/);
   });
   it("rejects duplicate JSON keys in configuration files", () => {

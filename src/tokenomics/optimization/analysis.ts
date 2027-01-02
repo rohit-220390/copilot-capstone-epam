@@ -6,13 +6,14 @@ import { assertSnapshotName, ExecutionStore } from '../execution-store.js';
 import { resolveAgent, type AgentMapping } from './agent-mapping.js';
 import { contextEfficiency, repeatedPatterns } from './context-efficiency.js';
 import { summarizeMeasurements } from './metrics.js';
-import { normalizeModel, type ModelNormalization } from './model-normalization.js';
+import { normalizeModel, type ModelNormalization, type ModelStatus } from './model-normalization.js';
 import type { MetricValues } from './metrics.js';
 
 export interface AnalysisOptions { dataDir: string; baselineId?: string; executionIds?: string[]; mapping?: AgentMapping; normalization?: ModelNormalization }
-export interface DimensionMetrics extends MetricValues {
+export interface DimensionMetrics extends Omit<MetricValues, 'toolCalls'> {
+  toolCalls: number | null;
   key: string; identityKey?: string; runtimeIds?: string[]; nameSource?: 'mapping' | 'telemetry'; model?: string | null; originalModels?: string[];
-  requestResponseDisagreement?: number; unrecognizedModelCalls?: number; inputSharePct?: number | null;
+  requestResponseDisagreement?: number; unrecognizedModelCalls?: number | null; modelStatusCounts?: Record<ModelStatus, number>; inputSharePct?: number | null;
 }
 export type TokenMetricName = 'input' | 'output' | 'total' | 'cacheRead' | 'cacheWrite' | 'reasoning';
 export interface CallMeasurements { executionId: string; successfulCalls: number; failedCalls: number; successful: Record<TokenMetricName, import('../baseline-report.js').TokenTotal>; failed: Record<TokenMetricName, import('../baseline-report.js').TokenTotal> }
@@ -20,7 +21,7 @@ export interface AnalysisResult {
   side: 'baseline' | 'executions'; baselineId: string | null; executionIds: string[];
   duplicateExecutionLines: number; duplicateBaselineRecordIds: number; recordCount: number;
   callMeasurements?: CallMeasurements[];
-  workflows: DimensionMetrics[]; agents: DimensionMetrics[]; models: DimensionMetrics[]; agentModels: DimensionMetrics[];
+  workflows: DimensionMetrics[]; agents: DimensionMetrics[]; models: DimensionMetrics[]; agentModels: DimensionMetrics[]; workflowModels?: DimensionMetrics[];
   unattributedCalls: number; ancestryIssues: Record<string, number>; total: DimensionMetrics;
   patterns: { consecutiveFailedCalls: number; repeatedInvocationGroups: number; repeatedModelCallGroups?: number };
   mappingSource: string | null; modelNormalization: ModelNormalization | null;
@@ -66,25 +67,34 @@ function inspectAncestry(record: SpanRecord, tree: SpanTree): AncestryInspection
   return { delegation: record.operation === 'invoke_agent' && hasAgentAncestor, issue: null };
 }
 
-function normalizedModel(call: SpanRecord, config?: ModelNormalization): { key: string; original: string; disagreement: boolean; unrecognized: boolean } {
+interface CallModel { key: string; originals: string[]; disagreement: boolean; status: ModelStatus }
+function normalizedModel(call: SpanRecord, config?: ModelNormalization): CallModel {
   const request = normalizeModel(call.requestModel, config); const response = normalizeModel(call.responseModel, config);
   const chosen = response.normalized ?? request.normalized ?? '(unavailable)';
-  return { key: JSON.stringify([call.provider, chosen]), original: [call.requestModel, call.responseModel].filter((v): v is string => v !== null).join(' / ') || '(unavailable)', disagreement: call.requestModel !== null && call.responseModel !== null && call.requestModel !== call.responseModel, unrecognized: (call.requestModel !== null && !request.recognized) || (call.responseModel !== null && !response.recognized) };
+  const statuses = [request.status, response.status];
+  const status: ModelStatus = statuses.includes('unmapped') ? 'unmapped' : statuses.includes('unconfigured') ? 'unconfigured' : statuses.includes('normalized') ? 'normalized' : statuses.includes('canonical') ? 'canonical' : 'missing';
+  return { key: JSON.stringify([call.provider, chosen]), originals: [...new Set([call.requestModel, call.responseModel].filter((v): v is string => v !== null))], disagreement: call.requestModel !== null && call.responseModel !== null && call.requestModel !== call.responseModel, status };
 }
-function addRow(map: Map<string, { calls: SpanRecord[]; tools: SpanRecord[]; invocations: SpanRecord[]; unattrib: number; delegations: number; runtime: Set<string>; source: 'mapping'|'telemetry'; originals: Set<string>; disagreements: number; unrecognized: number; model: string | null; displayKey: string }>, key: string, record: SpanRecord, kind: 'call'|'tool'|'invocation', runtime: string | null, source: 'mapping'|'telemetry', model: string | null, original: string | null, disagreement: boolean, unrecognized: boolean, delegation: boolean, displayKey = key): void {
+function addModel(row: RowBucket, model: CallModel): void {
+  for (const original of model.originals) row.originals.add(original);
+  if (model.disagreement) row.disagreements++;
+  row.statuses[model.status]++;
+}
+function addRow(map: Map<string, RowBucket>, key: string, record: SpanRecord, kind: 'call'|'tool'|'invocation', runtime: string | null, source: 'mapping'|'telemetry', model: CallModel | null, modelKey: string | null, delegation: boolean, displayKey = key, unattributed = false): void {
   let row = map.get(key);
-  if (!row) { row = { calls: [], tools: [], invocations: [], unattrib: 0, delegations: 0, runtime: new Set(), source, originals: new Set(), disagreements: 0, unrecognized: 0, model, displayKey }; map.set(key, row); }
+  if (!row) { row = { ...rowPlaceholder(displayKey), source, model: modelKey }; map.set(key, row); }
   if (kind === 'call') row.calls.push(record); else if (kind === 'tool') row.tools.push(record); else row.invocations.push(record);
-  if (runtime) row.runtime.add(runtime); if (original) row.originals.add(original); if (disagreement) row.disagreements++; if (model !== null && unrecognized) row.unrecognized++;
+  if (runtime) row.runtime.add(runtime); if (model && kind === 'call') addModel(row, model);
+  if (kind === 'call' && unattributed) row.unattrib++;
   if (delegation) row.delegations++;
 }
-type RowBucket = { displayKey: string; calls: SpanRecord[]; tools: SpanRecord[]; invocations: SpanRecord[]; unattrib: number; delegations: number; runtime: Set<string>; source: 'mapping'|'telemetry'; originals: Set<string>; disagreements: number; unrecognized: number; model: string | null };
-function rowPlaceholder(displayKey = ''): RowBucket { return { displayKey, calls: [], tools: [], invocations: [], unattrib: 0, delegations: 0, runtime: new Set(), source: 'telemetry', originals: new Set(), disagreements: 0, unrecognized: 0, model: null }; }
-function finalize(map: Map<string, RowBucket>): DimensionMetrics[] {
+type RowBucket = { displayKey: string; calls: SpanRecord[]; tools: SpanRecord[]; invocations: SpanRecord[]; unattrib: number; delegations: number; runtime: Set<string>; source: 'mapping'|'telemetry'; originals: Set<string>; disagreements: number; statuses: Record<ModelStatus, number>; model: string | null };
+function rowPlaceholder(displayKey = ''): RowBucket { return { displayKey, calls: [], tools: [], invocations: [], unattrib: 0, delegations: 0, runtime: new Set(), source: 'telemetry', originals: new Set(), disagreements: 0, statuses: { normalized: 0, canonical: 0, unmapped: 0, unconfigured: 0, missing: 0 }, model: null }; }
+function finalize(map: Map<string, RowBucket>, configured: boolean): DimensionMetrics[] {
   return [...map.entries()].map(([key, row]) => ({
     key: row.displayKey || key, identityKey: key, ...metric(row.calls, row.invocations, row.tools, row.unattrib, row.delegations),
     runtimeIds: [...row.runtime].sort(), nameSource: row.source,
-    ...(row.model !== null ? { model: row.model } : {}), originalModels: [...row.originals].sort(), requestResponseDisagreement: row.disagreements, unrecognizedModelCalls: row.unrecognized,
+    ...(row.model !== null ? { model: row.model, toolCalls: null } : {}), originalModels: [...row.originals].sort(), requestResponseDisagreement: row.disagreements, unrecognizedModelCalls: configured ? row.statuses.unmapped : null, modelStatusCounts: row.statuses,
   })).sort((a, b) => a.key.localeCompare(b.key));
 }
 function loadBaseline(dataDir: string, id: string, records: readonly SpanRecord[]): { records: SpanRecord[]; duplicates: number } {
@@ -102,7 +112,8 @@ export function analyze(options: AnalysisOptions): AnalysisResult {
   if (options.baselineId !== undefined) assertSnapshotName(options.baselineId);
   const store = new ExecutionStore(options.dataDir); const read = store.readAll();
   const baseline = options.baselineId !== undefined ? loadBaseline(options.dataDir, options.baselineId, read.records) : null;
-  const selected = baseline?.records ?? read.records.filter((record) => options.executionIds?.includes(record.executionId));
+  const selected = (baseline?.records ?? read.records.filter((record) => options.executionIds?.includes(record.executionId)))
+    .filter((record) => !record.attributionOnly);
   const executions = [...new Set(selected.map((record) => record.executionId))].sort();
   const tree = new SpanTree(read.records);
   const calls = selected.filter((record) => record.operation === 'chat');
@@ -120,7 +131,7 @@ export function analyze(options: AnalysisOptions): AnalysisResult {
     if (ancestry.issue) reasons.add(ancestry.issue);
     for (const reason of reasons) issues[reason] = (issues[reason] ?? 0) + 1;
   }
-  const agentMap = new Map<string, RowBucket>(); const modelMap = new Map<string, RowBucket>(); const crossMap = new Map<string, RowBucket>(); const workflowMap = new Map<string, RowBucket>();
+  const agentMap = new Map<string, RowBucket>(); const modelMap = new Map<string, RowBucket>(); const crossMap = new Map<string, RowBucket>(); const workflowMap = new Map<string, RowBucket>(); const workflowModelMap = new Map<string, RowBucket>();
   for (const record of selected) {
     const bucket = workflowMap.get(record.executionId) ?? rowPlaceholder(); workflowMap.set(record.executionId, bucket);
     const kind = record.operation === 'chat' ? 'call' : record.operation === 'execute_tool' ? 'tool' : record.operation === 'invoke_agent' ? 'invocation' : null;
@@ -131,21 +142,25 @@ export function analyze(options: AnalysisOptions): AnalysisResult {
     if (kind === 'invocation' && delegationIds.has(record.recordId)) bucket.delegations++;
     if (kind === 'call') bucket.calls.push(record); if (kind === 'tool') bucket.tools.push(record); if (kind === 'invocation') bucket.invocations.push(record);
     if (kind === 'call') {
-      const modelKey = model!.key; addRow(modelMap, modelKey, record, kind, null, 'telemetry', model!.key, model!.original, model!.disagreement, model!.unrecognized, false);
+      addModel(bucket, model!);
+      const modelKey = model!.key; addRow(modelMap, modelKey, record, kind, null, 'telemetry', model, modelKey, false, modelKey, !agent);
+      const workflowModelKey = JSON.stringify([record.executionId, modelKey]);
+      addRow(workflowModelMap, workflowModelKey, record, kind, null, 'telemetry', model, modelKey, false, workflowModelKey, !agent);
       if (agent) {
         const agentKey = `${agent.nameSource}:${agent.logicalAgent}`;
-        addRow(agentMap, agentKey, record, kind, agent.runtimeId, agent.nameSource, null, null, false, false, false, agent.logicalAgent);
+        addRow(agentMap, agentKey, record, kind, agent.runtimeId, agent.nameSource, model, null, false, agent.logicalAgent);
         const crossKey = JSON.stringify([agentKey, modelKey]);
         const crossLabel = JSON.stringify([agent.logicalAgent, modelKey]);
-        addRow(crossMap, crossKey, record, kind, agent.runtimeId, agent.nameSource, model!.key, model!.original, model!.disagreement, model!.unrecognized, false, crossLabel);
+        addRow(crossMap, crossKey, record, kind, agent.runtimeId, agent.nameSource, model, modelKey, false, crossLabel);
       }
     } else if (agent) {
-      addRow(agentMap, `${agent.nameSource}:${agent.logicalAgent}`, record, kind, agent.runtimeId, agent.nameSource, null, null, false, false, kind === 'invocation' && delegationIds.has(record.recordId), agent.logicalAgent);
+      addRow(agentMap, `${agent.nameSource}:${agent.logicalAgent}`, record, kind, agent.runtimeId, agent.nameSource, null, null, kind === 'invocation' && delegationIds.has(record.recordId), agent.logicalAgent);
     }
     
   }
   const total = metric(calls, invocations, toolRecords, calls.filter((c) => attribution.get(c.recordId)?.status !== 'attributed').length, delegationIds.size);
-  const workflowRows = finalize(workflowMap);
+  const configured = options.normalization !== undefined;
+  const workflowRows = finalize(workflowMap, configured);
   const callMeasurements: CallMeasurements[] = [...workflowMap.entries()].map(([executionId, row]) => {
     const successful = row.calls.filter((call) => call.statusCode !== 'error');
     const failed = row.calls.filter((call) => call.statusCode === 'error');
@@ -155,10 +170,12 @@ export function analyze(options: AnalysisOptions): AnalysisResult {
     };
     return { executionId, successfulCalls: successful.length, failedCalls: failed.length, successful: values(successful), failed: values(failed) };
   });
-  const agentRows = finalize(agentMap).map((row) => ({ ...row, inputSharePct: total.input.sum === null || total.input.sum === 0 || row.input.sum === null ? null : row.input.sum / total.input.sum * 100 }));
-  const modelRows = finalize(modelMap); const crossRows = finalize(crossMap);
+  const agentRows = finalize(agentMap, configured).map((row) => ({ ...row, inputSharePct: total.input.sum === null || total.input.sum === 0 || row.input.sum === null ? null : row.input.sum / total.input.sum * 100 }));
+  const modelRows = finalize(modelMap, configured); const crossRows = finalize(crossMap, configured);
+  const statuses = rowPlaceholder().statuses;
+  for (const row of workflowMap.values()) for (const status of Object.keys(statuses) as ModelStatus[]) statuses[status] += row.statuses[status];
   const patterns = repeatedPatterns(invocations, calls);
-  return { side: baseline ? 'baseline' : 'executions', baselineId: options.baselineId ?? null, executionIds: executions, duplicateExecutionLines: read.duplicateLines, duplicateBaselineRecordIds: baseline?.duplicates ?? 0, recordCount: selected.length, callMeasurements, workflows: workflowRows, agents: agentRows, models: modelRows, agentModels: crossRows, unattributedCalls: total.unattributedCalls, ancestryIssues: issues, total: { key: 'all workflows', ...total }, patterns, mappingSource: options.mapping?.source ?? null, modelNormalization: options.normalization ?? null };
+  return { side: baseline ? 'baseline' : 'executions', baselineId: options.baselineId ?? null, executionIds: executions, duplicateExecutionLines: read.duplicateLines, duplicateBaselineRecordIds: baseline?.duplicates ?? 0, recordCount: selected.length, callMeasurements, workflows: workflowRows, agents: agentRows, models: modelRows, agentModels: crossRows, workflowModels: finalize(workflowModelMap, configured), unattributedCalls: total.unattributedCalls, ancestryIssues: issues, total: { key: 'all workflows', ...total, unrecognizedModelCalls: configured ? statuses.unmapped : null, modelStatusCounts: statuses }, patterns, mappingSource: options.mapping?.source ?? null, modelNormalization: options.normalization ?? null };
 }
 
 

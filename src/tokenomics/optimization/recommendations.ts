@@ -46,7 +46,7 @@ export function generateRecommendations(analysis: AnalysisResult): Recommendatio
     evidence: [`nestedInvokeAgentDelegations=${analysis.total.delegations}`], caveat: 'Ancestry does not establish whether delegation was unnecessary.' });
   return results;
 }
-export interface OptimizationReport { schemaVersion: 1; generatedAt: string; analysis: AnalysisResult; comparison: ComparisonResult | null; recommendations: ReturnType<typeof generateRecommendations>; qualityNotice: string; baselineAnnotation: BaselineAnnotation | null; verificationStatus?: 'v2-verified' | 'legacy-unverified' | 'historical-unverified' }
+export interface OptimizationReport { schemaVersion: 1; generatedAt: string; analysis: AnalysisResult; comparison: ComparisonResult | null; recommendations: ReturnType<typeof generateRecommendations>; qualityNotice: string; baselineAnnotation: BaselineAnnotation | null; verificationStatus?: 'v2-verified' | 'legacy-unverified' | 'historical-unverified' | 'analysis-only-unverified' }
 export function buildOptimizationReport(analysis: AnalysisResult, comparison: ComparisonResult | null, now = new Date(), baselineAnnotation: BaselineAnnotation | null = null): OptimizationReport {
   return { schemaVersion: 1, generatedAt: now.toISOString(), analysis, comparison, baselineAnnotation, recommendations: generateRecommendations(analysis), qualityNotice: 'Token reduction is not evidence of quality; quality fields are displayed only.' };
 }

@@ -48,8 +48,8 @@ describe('Phase 2 mapping and normalization (synthetic fixtures)', () => {
     expect(resolveAgent('opaque-runtime-1', mapping)).toMatchObject({ logicalAgent: 'synthetic-agent', nameSource: 'mapping' });
     expect(resolveAgent('opaque-unknown', mapping)).toMatchObject({ logicalAgent: 'opaque-unknown', nameSource: 'telemetry' });
     const models = validateModelNormalization(JSON.parse(readFileSync('tests/fixtures/tokenomics/phase2/model-normalization.synthetic.json', 'utf8').replace(/^\uFEFF/, '')) as unknown);
-    expect(normalizeModel('model-spelling-a', models)).toEqual({ original: 'model-spelling-a', normalized: 'synthetic-model', recognized: true });
-    expect(normalizeModel('different-spelling', models)).toEqual({ original: 'different-spelling', normalized: 'different-spelling', recognized: false });
+    expect(normalizeModel('model-spelling-a', models)).toEqual({ original: 'model-spelling-a', normalized: 'synthetic-model', recognized: true, status: 'normalized' });
+    expect(normalizeModel('different-spelling', models)).toEqual({ original: 'different-spelling', normalized: 'different-spelling', recognized: false, status: 'unmapped' });
     expect(() => validateAgentMapping({ source: 'synthetic', mappings: [{ runtimeId: 'x', logicalAgent: 'one' }, { runtimeId: 'x', logicalAgent: 'two' }] })).toThrow(/Conflicting mapping/);
   });
 });
@@ -77,6 +77,111 @@ describe('Phase 2 telemetry analysis (synthetic records)', () => {
     expect(result.agents.find((item) => item.key === 'agent-b')?.inputPerInvocation).toBe(10);
     expect(readFileSync(baselinePath, 'utf8')).toBe(baselineBefore); expect(readFileSync(join(dataDir, 'executions.jsonl'), 'utf8')).toBe(executionsBefore);
     expect(() => { writeBaselineSnapshot(dataDir, 'missing-baseline', { recordIds: ['not-found'] }); analyze({ dataDir, baselineId: 'missing-baseline' }); }).toThrow(/missing record ID/);
+  });
+
+  it('keeps observed workflow and attributed agent tool counts without inventing model attribution', () => {
+    new ExecutionStore(dataDir).append([
+      record('agent-a', 'invoke_agent', null, 'agent-a', 0, 0),
+      record('chat-a', 'chat', 'agent-a', null, 10, 1, 'model-a'),
+      record('unattributed-chat', 'chat', null, null, 10, 1, 'model-b'),
+      record('unattributed-tool', 'execute_tool', null, null, null, null, 'model-a'),
+      { ...record('agent-b', 'invoke_agent', null, 'agent-b', 0, 0), executionId: 'run-with-attribution' },
+      { ...record('chat-b', 'chat', 'agent-b', null, 10, 1, 'model-b'), executionId: 'run-with-attribution' },
+      { ...record('tool-b', 'execute_tool', 'agent-b', null, null, null, 'model-b'), executionId: 'run-with-attribution' },
+      { ...record('no-tools', 'chat', null, null, 10, 1, 'model-c'), executionId: 'run-without-tools' },
+    ]);
+    const result = analyze({ dataDir, executionIds: ['synthetic-run', 'run-with-attribution', 'run-without-tools'] });
+    expect(result.total.toolCalls).toBe(2);
+    expect(result.workflows.find((row) => row.key === 'synthetic-run')?.toolCalls).toBe(1);
+    expect(result.workflows.find((row) => row.key === 'run-with-attribution')?.toolCalls).toBe(1);
+    expect(result.workflows.find((row) => row.key === 'run-without-tools')?.toolCalls).toBe(0);
+    expect(result.agents.find((row) => row.key === 'agent-a')?.toolCalls).toBe(0);
+    expect(result.agents.find((row) => row.key === 'agent-b')?.toolCalls).toBe(1);
+    expect(result.models).toHaveLength(3);
+    expect(result.agentModels).toHaveLength(2);
+    expect(result.workflowModels).toHaveLength(4);
+    for (const rows of [result.models, result.agentModels, result.workflowModels!]) {
+      expect(rows.every((row) => row.toolCalls === null)).toBe(true);
+    }
+    const serialized = JSON.parse(JSON.stringify(result)) as AnalysisResult;
+    expect(serialized.models.every((row) => row.toolCalls === null)).toBe(true);
+    expect(serialized.agentModels.every((row) => row.toolCalls === null)).toBe(true);
+    expect(serialized.workflowModels?.every((row) => row.toolCalls === null)).toBe(true);
+    expect(formatAnalysis(result)).toContain('tool calls unavailable');
+  });
+
+  it('reconciles unrecognized calls across workflows, models and attributed agents without counting unattributed calls as agent calls', () => {
+    const records = [
+      record('agent-a', 'invoke_agent', null, 'agent-a', 0, 0),
+      record('agent-b', 'invoke_agent', null, 'agent-b', 0, 0),
+      record('a-unknown', 'chat', 'agent-a', null, 10, 1, 'unknown-model'),
+      record('a-known', 'chat', 'agent-a', null, 10, 1, 'known-model'),
+      { ...record('b-mixed', 'chat', 'agent-b', null, 10, 1, 'known-model'), responseModel: 'unknown-model' },
+      record('unattributed-unknown', 'chat', null, null, 10, 1, 'unknown-model'),
+      record('unattributed-known', 'chat', null, null, 10, 1, 'known-model'),
+      record('unattributed-no-model', 'chat', null, null, 10, 1, null),
+      record('tool', 'execute_tool', 'agent-a', null, null, null, 'unknown-model'),
+      { ...record('other-run', 'chat', null, null, 10, 1, 'unknown-model'), executionId: 'synthetic-run-2' },
+    ];
+    new ExecutionStore(dataDir).append(records);
+    const result = analyze({
+      dataDir, executionIds: ['synthetic-run', 'synthetic-run-2'],
+      normalization: { rules: [{ alias: 'known-model', canonical: 'canonical-model', source: 'synthetic' }] },
+    });
+    const count = (rows: typeof result.models): number => rows.reduce((sum, row) => sum + (row.unrecognizedModelCalls ?? 0), 0);
+
+    expect(result.total.modelCalls).toBe(7);
+    expect(result.unattributedCalls).toBe(4);
+    expect(result.workflows.find((row) => row.key === 'synthetic-run')).toMatchObject({ modelCalls: 6, unattributedCalls: 3, unrecognizedModelCalls: 3 });
+    expect(result.workflows.find((row) => row.key === 'synthetic-run-2')).toMatchObject({ modelCalls: 1, unattributedCalls: 1, unrecognizedModelCalls: 1 });
+    expect(result.agents.find((row) => row.key === 'agent-a')).toMatchObject({ modelCalls: 2, unrecognizedModelCalls: 1 });
+    expect(result.agents.find((row) => row.key === 'agent-b')).toMatchObject({ modelCalls: 1, unrecognizedModelCalls: 1 });
+    expect(result.models.find((row) => row.model === '["synthetic-provider","unknown-model"]')).toMatchObject({ modelCalls: 4, unrecognizedModelCalls: 4 });
+    expect(result.models.find((row) => row.model === '["synthetic-provider","canonical-model"]')).toMatchObject({ modelCalls: 2, unrecognizedModelCalls: 0 });
+    expect(result.models.find((row) => row.model === '["synthetic-provider","(unavailable)"]')).toMatchObject({ modelCalls: 1, unrecognizedModelCalls: 0 });
+    expect(count(result.models)).toBe(4);
+    expect(count(result.workflows)).toBe(4);
+    expect(count(result.agents)).toBe(2);
+    expect(count(result.agentModels)).toBe(2);
+    expect(count(result.models) - count(result.agents)).toBe(2);
+  });
+
+  it('reconciles normalized, canonical, unmapped and missing calls and tokens across model dimensions', () => {
+    new ExecutionStore(dataDir).append([
+      record('agent', 'invoke_agent', null, 'agent-a', 0, 0),
+      record('mapped', 'chat', 'agent', null, 10, 2, 'alias'),
+      record('canonical', 'chat', 'agent', null, 20, 3, 'canonical'),
+      record('unknown', 'chat', 'agent', null, 30, 4, 'unknown'),
+      record('missing', 'chat', null, null, 40, 5, null),
+      { ...record('mixed', 'chat', null, null, 50, 6, 'alias'), responseModel: 'unknown', executionId: 'other-run' },
+    ]);
+    const executionIds = ['synthetic-run', 'other-run'];
+    const normalization = validateModelNormalization({ rules: [{ alias: 'alias', canonical: 'canonical', source: 'synthetic' }] });
+    const result = analyze({ dataDir, executionIds, normalization });
+    const expected = { normalized: 1, canonical: 1, unmapped: 2, unconfigured: 0, missing: 1 };
+    expect(result.total).toMatchObject({ modelCalls: 5, unrecognizedModelCalls: 2, modelStatusCounts: expected, total: { sum: 170 } });
+    const canonical = result.models.find((row) => row.model === '["synthetic-provider","canonical"]');
+    expect(canonical).toMatchObject({ modelCalls: 2, total: { sum: 35 }, originalModels: ['alias', 'canonical'], modelStatusCounts: { normalized: 1, canonical: 1 } });
+    expect(result.models.find((row) => row.model === '["synthetic-provider","unknown"]')).toMatchObject({
+      modelCalls: 2, unattributedCalls: 1, total: { sum: 90 }, originalModels: ['alias', 'unknown'], modelStatusCounts: { unmapped: 2 },
+    });
+    for (const rows of [result.workflows, result.models, result.workflowModels!]) {
+      expect(rows.reduce((sum, row) => sum + row.modelCalls, 0)).toBe(5);
+      expect(rows.reduce((sum, row) => sum + (row.total.sum ?? 0), 0)).toBe(170);
+      for (const status of Object.keys(expected) as (keyof typeof expected)[]) {
+        expect(rows.reduce((sum, row) => sum + (row.modelStatusCounts?.[status] ?? 0), 0)).toBe(expected[status]);
+      }
+    }
+    for (const rows of [result.agents, result.agentModels]) {
+      expect(rows.reduce((sum, row) => sum + row.modelCalls, 0)).toBe(3);
+      expect(rows.reduce((sum, row) => sum + (row.total.sum ?? 0), 0)).toBe(69);
+    }
+    expect(result.agentModels.find((row) => row.model === canonical?.model)).toMatchObject({ modelCalls: 2, total: { sum: 35 } });
+    const unconfigured = analyze({ dataDir, executionIds });
+    expect(unconfigured.total).toMatchObject({ unrecognizedModelCalls: null, modelStatusCounts: { unconfigured: 4, missing: 1 } });
+    expect(unconfigured.models.find((row) => row.model === '["synthetic-provider","alias"]')).toMatchObject({ unrecognizedModelCalls: null, originalModels: ['alias'] });
+    const empty = analyze({ dataDir, executionIds, normalization: { rules: [] } });
+    expect(empty.total).toMatchObject({ unrecognizedModelCalls: 4, modelStatusCounts: { unmapped: 4, missing: 1 } });
   });
 
   it('rejects synthetic baseline path traversal before reading data', () => {
@@ -172,7 +277,8 @@ describe('Phase 2 comparison and report (synthetic evidence)', () => {
     try {
       const a = analysis(null, null, null); const created = createOptimizationReport(dir, 'synthetic-report', a, null, new Date('2026-01-01T00:00:00Z'));
       expect(readFileSync(created.path, 'utf8')).toContain('"sum": null');
-      expect(formatAnalysis(a, created.report)).toContain('Baseline tokens: unavailable');
+      expect(formatAnalysis(a, created.report)).toContain('Selected execution tokens: unavailable');
+      expect(formatAnalysis(analysis(100, 20, 120))).toContain('Selected execution tokens: 120');
       expect(() => createOptimizationReport(dir, 'synthetic-report', a)).toThrow();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
@@ -273,6 +379,12 @@ describe('Batch A integrity and comparisons (synthetic only)', () => {
     expect(result.workflowMetrics.toolCalls.savings).toBe(-2); expect(result.agentBreakdown[0]!.metrics.toolCalls.savings).toBe(-2);
     expect(result.modelBreakdown[0]!.metrics.toolCalls.label).toBe('unavailable');
     expect(result.workflowMetrics.failedCalls.savingsPct).toBeNull();
+    before.total.toolCalls = null;
+    const unavailable = compareExperiment(experiment, before, after, [beforeManifest], [afterManifest]);
+    expect(unavailable.workflowMetrics.toolCalls).toMatchObject({ baseline: null, baselineCoverage: null, optimized: 5, label: 'unavailable' });
+    before.total.toolCalls = 0;
+    const zero = compareExperiment(experiment, before, after, [beforeManifest], [afterManifest]);
+    expect(zero.workflowMetrics.toolCalls).toMatchObject({ baseline: 0, optimized: 5, baselineCoverage: { measuredCount: 1, unavailableCount: 0, complete: true } });
   });
   it('uses the exact caveat label and emits no difference for non-comparable runs', () => {
     const { before, after, beforeManifest, afterManifest } = pair();
@@ -325,6 +437,7 @@ describe('Synthetic evidence-backed recommendations and reports', () => {
     const report = buildOptimizationReport(after, comparison, new Date('2026-01-01T00:00:00Z'));
     const text = formatAnalysis(after, report);
     expect(text).toContain('Executive summary'); expect(text).toContain('Integrity: not-comparable');
+    expect(text).toContain('Model breakdown:'); expect(text).toContain('synthetic-model');
     expect(text).toContain('Reason: workflow-stages:'); expect(text).toContain('Baseline tokens: 120'); expect(text).toContain('Optimized tokens: 90');
     expect(text).toContain('Workflow breakdown (measured values)'); expect(text).toContain('workflow input: baseline 100, optimized 80');
     expect(text).toContain('Agent breakdown (measured values)'); expect(text).toContain('agent synthetic-agent input: baseline 100, optimized 80');
@@ -341,7 +454,7 @@ describe('Synthetic evidence-backed recommendations and reports', () => {
     const comparison = compareExperiment(experiment, before, after, [manifest('synthetic-baseline-run', 'before-hash')], [manifest('synthetic-run', 'after-hash')]);
     const report = buildOptimizationReport(after, comparison, new Date('2026-01-01T00:00:00Z'));
     expect(formatAnalysis(after, report)).toContain('cache-read: 50/40; cache-write: 3/7');
-    expect(formatAnalysis(before)).toContain('cache-read: 50/unavailable; cache-write: 3/unavailable');
+    expect(formatAnalysis(before)).toContain('cache-read: 50; cache-write: 3');
     after.agents[0]!.cacheWrite = { sum: null, measuredCount: 0, unavailableCount: 1, complete: false };
     const missing = compareExperiment(experiment, before, after, [manifest('synthetic-baseline-run', 'before-hash')], [manifest('synthetic-run', 'after-hash')]);
     expect(formatAnalysis(after, buildOptimizationReport(after, missing))).toContain('cache-write: 3/unavailable');

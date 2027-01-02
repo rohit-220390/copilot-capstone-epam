@@ -8,274 +8,155 @@ This document contains the dependency-ordered implementation tasks.
 
 ## Plan: EPMCDMETST-52015 — Non‑Fiction Search Filters (Parity with Fiction)
 
+### Change Rationale and Baseline
+
+This plan implements approved architecture `docs/architecture.md` and final design review `docs/design-review.md` for Jira `EPMCDMETST-52015` (Jira version `2026-12-28T14:03:07.794+0000`; content hash `377126ee7e2671d66010ed19cea9f529ad8846353d4d1bbaadb5645591727945`). It targets the existing separate product repository `C:\AI_Learning_EPAM\Capstone-Projects\bookstore-app`, branch `baseline-01/EPMCDMETST-52015`, baseline `d94751aa6cfe8248594780153e24d6c132c2b8fd`; the observed worktree was clean at inspection. This SDLC repository contains documentation only for this feature. No app scaffolding, nested `bookstore-app/`, new app, or stack migration is planned.
+
+This revision replaces the prior feature plan, whose scaffolding and nested-repository assumption was wrong because the product already exists in the separate repository. It also corrects stale assumptions: the observed UI/API are currently single-select, the date implementation uses fixed durations rather than the approved UTC calendar windows, and sorting options/logic already exist but sorting is not entirely a planned new feature. The existing model already includes price; shared filter/sort catalogs, API, query builder, persistence port, UI components, seeded catalog, and tests already exist. Work below targets only observed residual gaps rather than recreating functioning features. The previous plan's unapproved assumptions about filter/sort page behavior, preserving stale results on failure, date-window semantics, pagination defaults, and outstanding product-owner decisions are superseded; the approved page-retention/clamping rule and other behavior are stated explicitly below. These corrections document the prior plan rather than silently discarding its rationale.
+
 ### Overview
 
-Implements the approved architecture ([docs/architecture.md](./architecture.md)) and design review ([docs/design-review.md](./design-review.md)) for requirement `EPMCDMETST-52015`. Builds a new, self-contained application under `bookstore-app/` (independent of this repo's own SDLC-pipeline `src/`/`tests/`) providing a `GET /api/search` endpoint and minimal UI that let both Fiction and Non‑Fiction categories filter by Book Format, Language, Publication Date, and Customer Reviews through shared components/config, with an in-memory seeded catalog (per approved DR-004). Also implements three additional scenarios added to the requirement: (1) Clear All Filters, (2) filter-state persistence across page refresh (per architecture.md Section 10 and design-review.md DR-008/DR-009/DR-010), and (3) Filtering works with sorting (per architecture.md Section 11 and design-review.md DR-011 through DR-019), where sort options maintain parity with Fiction/Non-Fiction, execution order is Filter → Sort → Paginate, and applied filters remain active when sorting is selected.
+Implement the residual approved scope against the observed strict-TypeScript, Node HTTP, vanilla-DOM application. The existing shared Fiction/Non-Fiction filter catalog and six supported sort options are retained. Work makes selected values multi-valued (OR within each filter category; AND across populated categories), aligns publication-date matching to inclusive UTC calendar windows, adds bounded page-size-5 pagination controls, completes refresh persistence with URL fallback when storage is unavailable, makes clear/empty/error states exact, and verifies the existing features end-to-end. Tests are part of every code task. Jira acceptance criteria remain verbatim and unchanged; the separately approved clarifications below supplement them without altering Jira content/hash.
+
+#### Approved clarifications used by this plan (not additional Jira AC)
+
+- Sort options: `price-high-to-low`, `price-low-to-high`, `rating-high-to-low`, `publication-date-newest`, `publication-date-oldest`, and `relevance`. Sorting remains active across pagination.
+- Page size is 5. Previous is disabled on the first page; Next is disabled on the last; navigation never wraps.
+- The exact successful zero-result text is `No results found`.
+- When storage is unavailable, URL state is the refresh fallback.
+- Within one populated category, selected values are ORed; populated categories are ANDed.
+- Clear All removes filter selections and sets sort to relevance.
+- **Filter/sort page retention (approved clarification, separate from Jira AC):** after filter or sort changes, retain the current page if it exists in the updated result set; otherwise clamp to the last page, using page 1 when there are no results. Clear All still sets sort to relevance and follows this same page rule.
+- Date windows use UTC calendar dates and inclusive bounds. Last 30 days is the current UTC date plus the prior 29 dates. Last 6 calendar months/year subtract calendar months/year and clamp an invalid target day to that month's final valid day. Current UTC date is the inclusive end; future dates do not match.
+
+#### Observed baseline and existing behavior
+
+Observed product files include `src/catalog/book.ts`, `filter-catalog.ts`, `seed-data.ts`/`seed-data.json`, `src/search/validate-filters.ts`, `date-filter.ts`, `query-builder.ts`, `src/api/search-endpoint.ts`, `app-server.ts`, `src/web/search-filters-panel.ts`, `results-view.ts`, `filter-state-persistence.ts`, `browser-app.ts`, `public/index.html`, and corresponding unit/API/acceptance tests. The model already contains price; both filter and sort option catalogs already match across categories; all six sorts and filter→sort→paginate already work for scalar filters; Clear All, localStorage adapter, and summary of page exist. Do not recreate these.
+
+Observed residual gaps: filters are scalar/single-select throughout the API, panel and persistence; current date logic subtracts fixed 30/182/365-day durations and has no upper bound; API/query page default is 20 and browser omits `limit=5`; no Previous/Next controls or page navigation exist; browser only attaches storage on initial Fiction load, has no URL adapter/synchronization, and does not reliably restore category/state for Non-Fiction; no exact empty-state message exists; failed search retains old items (DR-006); and browser requests do not cover the approved multi-value, pagination, or storage-fallback contract.
+
+All `bookstore-app/...` file paths in the tasks are relative to the root of the separately checked-out product repository; they are not paths in the SDLC repository and do not call for a nested checkout.
 
 ### Task List
 
-### TASK-001: Scaffold `bookstore-app/` project
+### TASK-001: Convert filter state, validation, and query predicates to multi-select
 - **Dependencies**: None
-- **Requirement**: EPMCDMETST-52015
-- **Description**: Create the self-contained app skeleton: `bookstore-app/package.json` (own name/version/scripts: build, test, start), `bookstore-app/tsconfig.json` (strict mode, ES modules, matching this repo's conventions), and empty `src/catalog/`, `src/search/`, `src/api/`, `src/web/`, `tests/` directories.
-- **Acceptance Criteria**: `bookstore-app/` builds with `tsc` and has no dependency on the parent repo's `src/`; folder is portable (no relative imports outside `bookstore-app/`).
-- **Complexity**: Low
-- **Files**: `bookstore-app/package.json`, `bookstore-app/tsconfig.json`
+- **Requirement Reference**: EPMCDMETST-52015 — “Book Format filter works”; “Language filter works”; “Customer Reviews filter works”; “Consistency with Fiction”; DR-001
+- **Description**: Retain the existing Book model and shared option catalogs. Change selected format, language, publication-window, and rating-threshold state from scalars to collections across `SelectedFilters`, validation, API query parsing, state sanitization, and query evaluation. Support the approved transport for repeated/list-valued query selections. Match any selected value inside each populated category and require matches in every populated category (OR within category; AND across categories). Rating thresholds retain their threshold meanings (>= 3 or >= 4), with OR if both thresholds are selected. Add edge/failure tests for empty lists, duplicate values, unknown values, malformed input, category isolation, OR cases, and cross-category intersections. Preserve single-value compatibility insofar as a single value naturally represents a one-element selection.
+- **Acceptance Criteria**:
+  1. Non-Fiction and Fiction requests can each represent multiple selected values in every filter category; tests verify shared option parity remains unchanged.
+  2. Unit/API tests prove a book matching any selected value in one category is included, a book matching none is excluded, and simultaneous populated categories are intersected.
+  3. Tests verify `minRating` semantics for 3+ and 4+ and OR when both thresholds are selected.
+  4. Invalid optional values are safely excluded/sanitized according to the existing allow-list behavior and cannot bypass category matching.
+- **Complexity**: High
+- **Files**: `bookstore-app/src/web/search-filters-panel.ts`, `filter-state-persistence.ts`, `browser-app.ts`, `src/search/validate-filters.ts`, `query-builder.ts`, `src/api/search-endpoint.ts`, `src/api/app-server.ts`; corresponding `tests/web`, `tests/search`, `tests/api`, and acceptance tests.
 
-### TASK-002: Define `Book` data model and Filter Option Catalog
+### TASK-002: Implement approved UTC inclusive publication windows
+- **Dependencies**: None
+- **Requirement Reference**: EPMCDMETST-52015 — “Publication Date filter works”; DR-005
+- **Description**: Replace fixed-duration millisecond cutoffs in existing `src/search/date-filter.ts` with UTC date-only boundaries. End each window on the current UTC calendar date inclusive. Last 30 days starts 29 UTC calendar dates earlier. Last 6 calendar months/year subtract calendar units and clamp invalid target dates to the target month's last valid date, including leap-year behavior. Exclude dates after the current UTC date. Keep an injectable reference clock to make edge tests deterministic.
+- **Acceptance Criteria**:
+  1. Unit tests cover exact inclusive start/end, one date before/after each boundary, UTC midnight/time-zone offsets, and future publication dates.
+  2. Tests cover last-30-days count as current date plus prior 29; month-end clamping for 6 months and leap-day/year subtraction (including target month lengths).
+  3. Query and API tests show each supported publication option returns only matching books, and existing publication filter coverage is updated to the calendar semantics.
+- **Complexity**: High
+- **Files**: `bookstore-app/src/search/date-filter.ts`, `src/search/query-builder.ts`; `tests/search/date-filter.test.ts`, `query-builder.test.ts`, relevant `tests/api` and acceptance tests.
+
+### TASK-003: Implement multi-select panel interactions and Clear All semantics
 - **Dependencies**: TASK-001
-- **Requirement**: EPMCDMETST-52015 (resolves DR-002)
-- **Description**: Define the `Book` interface (`id, title, category: 'fiction'|'non-fiction', format, language, publicationDate, averageRating`) and a category-keyed Filter Option Catalog config declaring the filter groups/options (Format: hardcover/paperback/eBook/audiobook; Language: English/Spanish/French/German; Publication Date: last 30 days/6 months/1 year; Reviews: 3★+/4★+) shared by both categories.
-- **Acceptance Criteria**: Unit tests confirm `getFilterOptions('fiction')` and `getFilterOptions('non-fiction')` return identical filter groups/options (proves parity/consistency AC).
-- **Complexity**: Low
-- **Files**: `bookstore-app/src/catalog/book.ts`, `bookstore-app/src/catalog/filter-catalog.ts`, `bookstore-app/tests/catalog/filter-catalog.test.ts`
-
-### TASK-003: Seed in-memory catalog fixture data
-- **Dependencies**: TASK-002
-- **Requirement**: EPMCDMETST-52015 (DR-004)
-- **Description**: Create an in-memory array of sample `Book` records spanning both categories, all formats, languages, a range of publication dates (including some within/outside each date window), and a range of ratings, sufficient to exercise every acceptance-criteria scenario in tests.
-- **Acceptance Criteria**: Fixture includes at least one book matching and one book excluded by each filter dimension, for both categories.
-- **Complexity**: Low
-- **Files**: `bookstore-app/src/catalog/seed-data.ts`
-
-### TASK-004: Implement filter validation (allow-list)
-- **Dependencies**: TASK-002
-- **Requirement**: EPMCDMETST-52015 (Security Architecture §6)
-- **Description**: Implement server-side validation that rejects/ignores filter values not present in the Filter Option Catalog for the given category, rather than trusting raw query params.
-- **Acceptance Criteria**: Unit tests confirm unknown/invalid `format`, `language`, `publicationDate`, or `minRating` values are ignored (not applied, not erroring) rather than passed through to the query.
+- **Requirement Reference**: EPMCDMETST-52015 — “Filter availability on Non‑Fiction results”; “Consistency with Fiction”; “Clear all filters”; DR-001
+- **Description**: Adapt the existing panel and vanilla DOM renderer to toggle multiple selected choices per filter category while keeping the same shared categories/options and star-threshold meaning. Render controls dynamically through `src/web/browser-app.ts`, using existing styles; do not edit `public/index.html` or style files under the current implementation-agent scope. Keep the existing sort selector and shared option set; selection changes continue through the panel's existing change notification path. Clear All clears every filter and sets sort to relevance, then emits through the normal change path. Do not add or change the active-star deselection behavior beyond existing behavior.
+- **Acceptance Criteria**:
+  1. Panel/UI tests demonstrate multiple selections can be added and individually removed in format, language, date and review categories; controls are rendered through the `browser-app.ts` DOM path, use existing styles, and active state is reflected correctly for both tabs.
+  2. Fiction and Non-Fiction render exactly the same filter and sort categories/options.
+  3. Clear All removes every multi-value selection, sets/represents relevance, emits once through the shared update path, and results are subsequently unfiltered.
+  4. Failure tests verify invalid or stale panel values cannot become active through hydration.
 - **Complexity**: Medium
-- **Files**: `bookstore-app/src/search/validate-filters.ts`, `bookstore-app/tests/search/validate-filters.test.ts`
+- **Files**: `bookstore-app/src/web/search-filters-panel.ts`, `bookstore-app/src/web/browser-app.ts`; `bookstore-app/tests/web/search-filters-panel.test.ts` and acceptance/UI tests. Use existing styles; no `public/` or style-file edits.
 
-### TASK-005: Implement relative publication-date filtering
-- **Dependencies**: TASK-002
-- **Requirement**: EPMCDMETST-52015 (Scenario: Publication Date filter works; resolves DR-003)
-- **Description**: Compute the "last 30 days / 6 months / 1 year" cutoff date relative to the current request time (injectable clock for testability), not a cached/precomputed boundary.
-- **Acceptance Criteria**: Unit test mocks/injects a fixed "now" and verifies correct cutoff dates for each window; a book published exactly at the boundary is handled consistently (inclusive).
+### TASK-004: Complete storage and URL refresh-state fallback
+- **Dependencies**: TASK-001, TASK-003, TASK-005
+- **Requirement Reference**: EPMCDMETST-52015 — “Filter state is preserved after page refresh”; approved URL fallback clarification; DR-003
+- **Description**: Complete the existing persistence flow for both category tabs, including multi-value filter state, sort, and the pagination state provided by TASK-005. Make localStorage best-effort even when accessing `window.localStorage` itself throws. Add URL read/write state for category, filters, sort and page; when storage is unavailable, use URL state to restore on refresh. Synchronize the URL as state changes; keep category-specific local-storage state isolated. Sanitize restored values through existing catalogs. Cover real browser wiring/adapter boundaries rather than treating reconstruction of in-memory objects as a full refresh test.
+- **Acceptance Criteria**:
+  1. Adapter and browser-level tests prove filter/sort/category restoration after refresh with available storage and prove URL fallback restores the same selections when storage access/get/set throws or storage is unavailable.
+  2. Tests cover multiple values, URL encoding/decoding, malformed/unknown values, empty/cleared state, and Fiction/Non-Fiction isolation.
+  3. Switching categories persists/restores each category's state without applying one category's filters to the other.
+  4. Storage failures never prevent search; URL remains a working refresh fallback and does not change the Jira acceptance criteria/hash.
+- **Complexity**: High
+- **Files**: `bookstore-app/src/web/filter-state-persistence.ts`, new URL-state adapter in `src/web/` if appropriate, `src/web/browser-app.ts`; `tests/web/filter-state-persistence.test.ts`, URL adapter tests, browser integration/acceptance tests.
+
+### TASK-005: Add page-size-5 bounded pagination with persistent sort/filter state
+- **Dependencies**: TASK-001, TASK-003
+- **Requirement Reference**: EPMCDMETST-52015 — “Maintain filters during pagination”; “Filtering works with sorting”; approved page-size/sort/boundary pagination and filter/sort page-retention clarifications; DR-002
+- **Description**: Change the API/query default and browser request to page size 5. Extend the existing `ResultsView` page state with next/previous navigation and expose total-page/boundary state to the UI. Render Previous/Next controls dynamically through `src/web/browser-app.ts` and use existing styles; do not edit `public/index.html` or style files under the current implementation-agent scope. Keep all selected filters and the selected sort on each page request, and expose page state for refresh persistence. After filter or sort changes, retain the current page if it exists in the updated result set; otherwise clamp to the last page, using page 1 when there are no results. This also applies when Clear All changes filters and sort: Clear All still sets sort to relevance. Page navigation does not wrap.
+- **Acceptance Criteria**:
+  1. Unit/API/browser tests verify omitted/default and client-sent page size is 5, and each response contains the correct slice after filtering then sorting.
+  2. Browser/UI tests verify Previous/Next controls are rendered through the `browser-app.ts` DOM path using existing styles, with no `public/` or style-file edits. Previous is disabled at page 1 and remains there if invoked; Next is disabled on the last page and remains there if invoked. Neither action wraps.
+  3. Page transition tests show all active filter values and the selected sort are sent and stay active on previous/next pages; sort ordering remains consistent across page boundaries without duplicates or omissions.
+  4. Empty and one-page results have correct disabled controls. Tests prove that after filter or sort changes (including Clear All), the current page is retained if it exists in the updated result set; otherwise the page clamps to the last page, using page 1 when there are no results. Clear All returns unfiltered relevance results.
+- **Complexity**: High
+- **Files**: `bookstore-app/src/search/query-builder.ts`, `bookstore-app/src/api/search-endpoint.ts`, `bookstore-app/src/api/app-server.ts`, `bookstore-app/src/web/results-view.ts`, `bookstore-app/src/web/browser-app.ts`; matching `bookstore-app/tests/search`, `bookstore-app/tests/api`, `bookstore-app/tests/web`, and acceptance tests. Use existing styles; no `public/` or style-file edits.
+
+### TASK-006: Make successful empty and failed-search states safe and explicit
+- **Dependencies**: TASK-003
+- **Requirement Reference**: EPMCDMETST-52015 — “No matching books found”; filter/sort/pagination matching-result requirements; DR-004, DR-006
+- **Description**: Render exactly `No results found` for a successful query with zero matching items and render no unrelated books. On request failure after any filter, sort, or page change, clear/hide prior items and total-result content so results from a previous query cannot appear as matches; show the explicit error state and allow a subsequent retry. Do not confuse a failed query with a successful empty response.
+- **Acceptance Criteria**:
+  1. UI tests assert successful zero-item responses show exact text `No results found`, no book items, and no unrelated results.
+  2. Failure tests first load results, then fail a changed-filter, changed-sort, and changed-page request; in every case no prior items remain visible and an error is displayed.
+  3. Recovery tests confirm a subsequent successful response replaces the error state and renders only its matching items; successful zero-result remains distinct from failure.
 - **Complexity**: Medium
-- **Files**: `bookstore-app/src/search/date-filter.ts`, `bookstore-app/tests/search/date-filter.test.ts`
+- **Files**: `bookstore-app/src/web/results-view.ts`, `src/web/browser-app.ts`; `bookstore-app/tests/web/results-view.test.ts`, browser and acceptance tests. Use existing styles; no `public/` or style-file edits.
 
-### TASK-006: Implement Search Query Builder + pagination
-- **Dependencies**: TASK-003, TASK-004, TASK-005
-- **Requirement**: EPMCDMETST-52015 (Scenarios: Book Format/Language/Customer Reviews filters; resolves DR-006)
-- **Description**: Implement `buildQuery`/`runSearch` that applies category, format, language, date, and minRating filters (via TASK-004/005) against the catalog, then paginates the filtered result set. Clamp `limit` to a max (e.g., 100), validate `page`/`limit` are positive integers, and reset to page 1 whenever filters change (caller responsibility documented, but function itself just takes explicit page/limit args).
-- **Acceptance Criteria**: Unit tests cover: format-only filter, language-only filter, minRating-only filter, combined filters, pagination slicing, invalid `page`/`limit` rejected with a clear error, and consistent behavior across `fiction`/`non-fiction` categories.
+### TASK-007: Complete story-level AC regression coverage
+- **Dependencies**: TASK-001, TASK-002, TASK-003, TASK-004, TASK-005, TASK-006
+- **Requirement Reference**: EPMCDMETST-52015 — all 49 Jira acceptance-criteria entries, verbatim source in `docs/requirements.md`; DR-001 through DR-006
+- **Description**: Extend existing acceptance tests rather than creating another application or duplicating already-working unit tests. Map the acceptance tests to every Jira acceptance-criteria entry in `docs/requirements.md` without rewriting, renumbering, or adding Jira AC. Exercise Non-Fiction and Fiction parity; every option; combined multi-select OR/AND; inclusive UTC windows; all six supported sorts; Clear All/relevance; refresh persistence and URL fallback; exact no-results; page size and bounded pagination with filters and sort; and stale-results-after-failure behavior. Use the product repository's existing Node Jest setup for logic and adapter coverage; add no dependencies or frameworks. After implementation and automated verification, perform and record a manual browser smoke check using the available browser workflow.
+- **Acceptance Criteria**:
+  1. Acceptance coverage matrix links every one of the 49 source Jira AC entries to at least one existing or updated test; the source requirement text and Jira hash remain unchanged.
+  2. Tests verify every source scenario (availability; format; language; publication date; reviews; Fiction parity; Clear All; refresh state; sorting; no matching books; pagination) and every separately approved clarification, including keeping or clamping the page after filter/sort changes.
+  3. Tests cover boundary, malformed-state, request-failure, empty-result and storage-unavailable cases described in TASK-001–006; no test depends on external APIs or credentials.
+  4. Strict typechecking/build/test commands remain those already configured in the product repository; no dependency/framework migration is introduced.
+  5. After implementation verification, a manual browser smoke check using the available browser workflow covers the rendered filter/sort controls, Clear All, pagination and filter/sort page retention/clamping, refresh fallback, and empty state; record the outcome without adding a browser-test dependency.
+- **Complexity**: High
+- **Files**: Existing `bookstore-app/tests/acceptance/non-fiction-filters.test.ts` plus targeted existing unit/API/web tests; no new app scaffold.
+
+### TASK-008: Synchronize feature documentation and changelog
+- **Dependencies**: TASK-007
+- **Requirement Reference**: EPMCDMETST-52015; approved clarifications; DR-001 through DR-006
+- **Description**: After implementation verification, update the SDLC `docs/requirements.md` with any needed approved clarifications in a section clearly separate from Jira AC; update `docs/documentation-map.md` to explicitly identify `C:\AI_Learning_EPAM\Capstone-Projects\bookstore-app` as the separate external product repository and map its real source/test paths; and add a verified-behavior entry to the SDLC `docs/changelog.md`. Also add a new evidence-based entry to the product repository's `docs/changelog.md`, preserving all existing history. The product root `README.md` requires a narrowly scoped, clearly dated, superseding update to stale refresh/date/storage limitations without deleting historical sections; this is a one-off documentation-only action by the orchestrator after implementation is verified. The documentation agent handles only its permitted `docs/` artifacts, not the root README. Preserve Jira AC text and content hash exactly; clarifications remain separate and do not alter the source/hash.
+- **Acceptance Criteria**:
+  1. Requirements clarification is explicitly separate from Jira AC; Jira AC source text and hash `377126ee7e2671d66010ed19cea9f529ad8846353d4d1bbaadb5645591727945` remain identical.
+  2. SDLC documentation map explicitly identifies the external product repository and existing files; no nested `bookstore-app/` creation is documented as implementation work.
+  3. SDLC and product-repository changelogs contain new evidence-based entries describing only verified work, and all prior changelog history is preserved.
+  4. The product root README receives a clearly dated, narrowly scoped update superseding stale refresh/date/storage limitations only after implementation verification; historical README sections remain intact. The orchestrator performs this one-off update; the documentation agent remains within its permitted `docs/` artifacts.
+  5. Documentation review confirms approved behaviors, including date clamping, filter/sort page retention/clamping, and DR-006 failure handling, are recorded consistently with architecture; Jira AC source text and hash remain unchanged.
 - **Complexity**: Medium
-- **Files**: `bookstore-app/src/search/query-builder.ts`, `bookstore-app/tests/search/query-builder.test.ts`
+- **Files**: SDLC repository `docs/requirements.md` (approved clarifications separate from Jira AC), `docs/documentation-map.md`, and `docs/changelog.md`; product repository `bookstore-app/docs/changelog.md`; one-off orchestrator-only update to `C:\AI_Learning_EPAM\Capstone-Projects\bookstore-app\README.md` after implementation verification. Preserve all changelog history and README historical sections; do not edit Jira AC/hash.
 
-### TASK-007: Implement `GET /api/search` HTTP endpoint
-- **Dependencies**: TASK-006
-- **Requirement**: EPMCDMETST-52015 (resolves DR-001, DR-005)
-- **Description**: Implement the HTTP layer exposing `GET /api/search?category=&format=&language=&publicationDate=&minRating=&page=&limit=`, returning `{ items, total, page, limit }` on success and `{ error: string }` with an appropriate 4xx status on invalid input.
-- **Acceptance Criteria**: Integration tests hit the endpoint for each acceptance-criteria scenario (filter availability, format, language, date, reviews, category consistency) and assert response shape/status codes, including the invalid-page/limit 400 case.
-- **Complexity**: Medium
-- **Files**: `bookstore-app/src/api/search-endpoint.ts`, `bookstore-app/tests/api/search-endpoint.test.ts`
-
-### TASK-008: Implement `SearchFiltersPanel` UI component
-- **Dependencies**: TASK-002
-- **Requirement**: EPMCDMETST-52015 (all UI-facing acceptance criteria)
-- **Description**: Build the minimal UI filter panel, parameterized by `category`, rendering: single-select Format group, single-select Language group, single-select Publication Date group, and a clickable star-rating control for Customer Reviews (clicking the Nth star selects the "N-stars and above" threshold; clicking a different star replaces the prior selection). Emits filter state via `onChange`.
-- **Acceptance Criteria**: Component tests confirm: only one Format/Language/Date option can be active at a time; clicking star N sets `minRating = N` and clicking star M replaces it; identical rendering/options when `category` is `'fiction'` vs `'non-fiction'`.
-- **Complexity**: Medium
-- **Files**: `bookstore-app/src/web/search-filters-panel.ts`, `bookstore-app/tests/web/search-filters-panel.test.ts`
-
-### TASK-009: Wire UI to API and render results
-- **Dependencies**: TASK-007, TASK-008
-- **Requirement**: EPMCDMETST-52015 (Expected Result: "applying filters updates the results accordingly")
-- **Description**: Connect `SearchFiltersPanel`'s `onChange` to call `GET /api/search` and render the returned `items`, resetting to page 1 on every filter change. Surface a retryable error state if the API call fails, without clearing previously displayed results (per architecture §7).
-- **Acceptance Criteria**: Integration/UI test simulates selecting a filter and asserts the results view updates to only matching items; simulates an API failure and asserts prior results remain visible with an error indicator.
-- **Complexity**: Medium
-- **Files**: `bookstore-app/src/web/results-view.ts`, `bookstore-app/tests/web/results-view.test.ts`
-
-### TASK-010: End-to-end acceptance test pass
-- **Dependencies**: TASK-007, TASK-009
-- **Requirement**: EPMCDMETST-52015 (all six Gherkin scenarios)
-- **Description**: Write one integration test per acceptance-criteria scenario from docs/requirements.md, run against the full `bookstore-app/` stack (in-memory catalog + API + query logic), confirming no regressions to Fiction filtering while Non‑Fiction gains parity.
-- **Acceptance Criteria**: All six scenarios pass; test suite is part of `bookstore-app`'s own `npm test`.
-- **Complexity**: Low
-- **Files**: `bookstore-app/tests/acceptance/non-fiction-filters.test.ts`
-
-### TASK-011: Implement `clearAll()` on `SearchFiltersPanel`
-- **Dependencies**: TASK-008
-- **Requirement**: EPMCDMETST-52015 (Scenario: Clear all filters; resolves DR-008 in part)
-- **Description**: Add a `clearAll()` method resetting `SelectedFilters` to `{}`, emitting through the same `onChange` mechanism used by every other selection method (no separate/bypassing reset path), per DR-008's recommendation.
-- **Acceptance Criteria**: Unit test asserts `clearAll()` after selections emits an `onChange` with an empty filter object, using the identical code path as `selectFormat`/`selectLanguage`/etc.
-- **Complexity**: Low
-- **Files**: `bookstore-app/src/web/search-filters-panel.ts`, `bookstore-app/tests/web/search-filters-panel.test.ts`
-
-### TASK-012: Implement `FilterStatePort` + `localStorage` adapter
-- **Dependencies**: TASK-002
-- **Requirement**: EPMCDMETST-52015 (Scenario: Filter state is preserved after page refresh; resolves DR-010)
-- **Description**: Define the `FilterStatePort` interface (`save(category, filters): void`, `load(category): SelectedFilters | undefined`); implement a browser `LocalStorageFilterPersistence` adapter and an in-memory test double. `load()` must filter restored values through `getFilterOptions(category)` and drop any no longer present in the current catalog (DR-010) before returning them.
-- **Acceptance Criteria**: Unit tests cover a save/load round-trip per category, categories not cross-contaminating each other's saved state, and a persisted value that is no longer in the catalog being dropped on load.
-- **Complexity**: Medium
-- **Files**: `bookstore-app/src/web/filter-state-persistence.ts`, `bookstore-app/tests/web/filter-state-persistence.test.ts`
-
-### TASK-013: Wire persistence + Clear All Filters into the results flow
-- **Dependencies**: TASK-009, TASK-011, TASK-012
-- **Requirement**: EPMCDMETST-52015 (both new scenarios; resolves DR-008, DR-009)
-- **Description**: On construction, hydrate the panel via `FilterStatePort.load(category)`; on every `onChange` emission (including from `clearAll()`), call `FilterStatePort.save(category, filters)` — guaranteeing DR-008's persistence-clearing requirement holds by construction rather than by convention. Add the "Clear All Filters" UI trigger wired to `clearAll()` (resolves DR-009).
-- **Acceptance Criteria**: Integration test: apply filters, simulate a "refresh" (construct a fresh panel/view pair sharing the same `FilterStatePort`), confirm filters and matching results are restored; then trigger Clear All Filters and simulate another refresh, confirming filters stay empty and unfiltered results are shown (no stale persisted filters reappear).
-- **Complexity**: Medium
-- **Files**: `bookstore-app/src/web/results-view.ts`, `bookstore-app/src/web/search-filters-panel.ts`, `bookstore-app/tests/web/results-view.test.ts`
-
-### TASK-014: Acceptance tests for the two additional scenarios
-- **Dependencies**: TASK-013
-- **Requirement**: EPMCDMETST-52015 (Scenario: Clear all filters; Scenario: Filter state is preserved after page refresh)
-- **Description**: Add both new Gherkin-mapped scenarios to the acceptance suite alongside the original six.
-- **Acceptance Criteria**: Both new scenarios pass with no regression to the original six or to Fiction filtering.
-- **Complexity**: Low
-- **Files**: `bookstore-app/tests/acceptance/non-fiction-filters.test.ts`
-
-### TASK-015: Extend Book model with price field
-- **Dependencies**: TASK-002
-- **Requirement**: EPMCDMETST-52015 (Scenario: Filtering works with sorting; resolves DR-011)
-- **Description**: Add `price: number` field to the `Book` interface. Update seed data generation to include realistic price values ($5.00-$50.00 range, up to 2 decimal places) for all books, including at least two books with identical prices (for stable-sort testing per DR-015).
-- **Acceptance Criteria**: Unit tests confirm all seed books have valid price values (positive numbers); at least two books have identical prices; existing filter tests remain passing (price doesn't affect filtering).
-- **Complexity**: Low
-- **Files**: `bookstore-app/src/catalog/book.ts`, `bookstore-app/src/catalog/seed-data.ts` (or `.json`), `bookstore-app/tests/catalog/seed-data.test.ts`
-
-### TASK-016: Define SortOption type and Sort Option Catalog
-- **Dependencies**: TASK-002
-- **Requirement**: EPMCDMETST-52015 (Scenario: Filtering works with sorting; resolves DR-012)
-- **Description**: Define `SortOption` type as union: `'price-high-to-low' | 'price-low-to-high' | 'rating-high-to-low' | 'publication-date-newest' | 'publication-date-oldest' | 'relevance'`. Add `getSortOptions(category): SortOption[]` function returning identical options for both Fiction and Non-Fiction (parity requirement).
-- **Acceptance Criteria**: Unit tests confirm `getSortOptions('fiction')` === `getSortOptions('non-fiction')` (proves parity AC); all six sort options are available.
-- **Complexity**: Low
-- **Files**: `bookstore-app/src/catalog/filter-catalog.ts` (extend existing), `bookstore-app/tests/catalog/filter-catalog.test.ts`
-
-### TASK-017: Implement sorting in Search Query Builder
-- **Dependencies**: TASK-006, TASK-015, TASK-016
-- **Requirement**: EPMCDMETST-52015 (Scenario: Filtering works with sorting; resolves DR-013, DR-015)
-- **Description**: Extend `searchBooks()` to apply sorting **after** filtering and **before** pagination (execution order: Filter → Sort → Paginate, per DR-013). Implement sorting algorithms for each `SortOption` value. Use ES2019+ stable `Array.sort()` (guaranteed stable in Node 12+) per DR-015. Unrecognized sort values default to `'relevance'` (no sorting).
-- **Acceptance Criteria**: Unit tests cover: each sort option individually (price-high-to-low, price-low-to-high, rating-high-to-low, etc.), sorting on a filtered result set (not full catalog), stable sort with identical sort-key values (two books with same price maintain catalog order), invalid sort value defaults to relevance, and consistent behavior across fiction/non-fiction categories.
-- **Complexity**: Medium
-- **Files**: `bookstore-app/src/search/query-builder.ts`, `bookstore-app/tests/search/query-builder.test.ts`
-
-### TASK-018: Update SearchFiltersPanel with selectSort method
-- **Dependencies**: TASK-008, TASK-016
-- **Requirement**: EPMCDMETST-52015 (Scenario: Filtering works with sorting; resolves DR-018)
-- **Description**: Add `selectSort(option: SortOption)` method to `SearchFiltersPanel`; track `sort` in `SelectedFilters` state. Emit through the same `onChange` mechanism as filter selections. Render sort selector as a dropdown/radio group (framework-agnostic approach, no DOM dependency).
-- **Acceptance Criteria**: Component tests confirm: selecting a sort option emits an `onChange` with updated `SelectedFilters` including the `sort` field; only one sort option active at a time; sort state is independent of filter state but emitted together.
-- **Complexity**: Low
-- **Files**: `bookstore-app/src/web/search-filters-panel.ts`, `bookstore-app/tests/web/search-filters-panel.test.ts`
-
-### TASK-019: Update API endpoint to handle sort parameter
-- **Dependencies**: TASK-007, TASK-017
-- **Requirement**: EPMCDMETST-52015 (Scenario: Filtering works with sorting; resolves DR-014)
-- **Description**: Extend `GET /api/search` to accept `?sort=<SortOption>` query parameter. Validate sort value against Sort Option Catalog; unrecognized values default to `'relevance'` (no 400 error). Pass validated sort to `searchBooks()`.
-- **Acceptance Criteria**: Integration tests confirm: valid sort values return sorted results, invalid sort values return unsorted (relevance) results without error, combined filters + sort applies in correct order (Filter → Sort → Paginate per DR-013).
-- **Complexity**: Medium
-- **Files**: `bookstore-app/src/api/search-endpoint.ts`, `bookstore-app/tests/api/search-endpoint.test.ts`
-
-### TASK-020: Update FilterStatePort to persist sort
-- **Dependencies**: TASK-012, TASK-016
-- **Requirement**: EPMCDMETST-52015 (Scenario: Filtering works with sorting; resolves DR-017)
-- **Description**: Extend `SelectedFilters` interface to include `sort?: SortOption`. Update `FilterStatePort.save()` and `load()` to persist/restore sort alongside filters. `load()` must validate restored sort value against `getSortOptions(category)` and drop if no longer valid (same pattern as filter validation per DR-010).
-- **Acceptance Criteria**: Unit tests confirm: save/load round-trip includes sort value, restored sort value not in current catalog is dropped, Clear All Filters also clears persisted sort (resetting to undefined/relevance per DR-017 approval).
-- **Complexity**: Low
-- **Files**: `bookstore-app/src/web/filter-state-persistence.ts`, `bookstore-app/tests/web/filter-state-persistence.test.ts`
-
-### TASK-021: Update ResultsView to handle sort + page reset
-- **Dependencies**: TASK-009, TASK-018, TASK-019
-- **Requirement**: EPMCDMETST-52015 (Scenario: Filtering works with sorting; resolves DR-019)
-- **Description**: Verify existing `ResultsView.onChange` listener already resets page to 1 on any `SelectedFilters` change (including sort). No additional reset logic needed since sort is part of `SelectedFilters`. Document this behavior explicitly.
-- **Acceptance Criteria**: Integration test confirms: page=2 + change sort → results from page=1; applied filters remain active when sort changes (AC requirement).
-- **Complexity**: Low
-- **Files**: `bookstore-app/src/web/results-view.ts`, `bookstore-app/tests/web/results-view.test.ts`
-
-### TASK-022: Update clearAll to reset sort to relevance
-- **Dependencies**: TASK-011, TASK-018
-- **Requirement**: EPMCDMETST-52015 (Scenario: Clear all filters; resolves DR-017)
-- **Description**: Update `clearAll()` method to reset `sort` to `undefined` (or explicitly `'relevance'`) in addition to clearing filters, maintaining the same `onChange` emission path.
-- **Acceptance Criteria**: Unit test asserts `clearAll()` after selections (filters + sort) emits an `onChange` with empty filters and undefined/relevance sort.
-- **Complexity**: Low
-- **Files**: `bookstore-app/src/web/search-filters-panel.ts`, `bookstore-app/tests/web/search-filters-panel.test.ts`
-
-### TASK-023: Wire sort persistence into results flow
-- **Dependencies**: TASK-013, TASK-020, TASK-022
-- **Requirement**: EPMCDMETST-52015 (Scenario: Filtering works with sorting + Filter state is preserved)
-- **Description**: Verify `FilterStatePort.save(category, filters)` (from TASK-013) already saves sort since it's part of `SelectedFilters`. On hydration from `load()`, sort is restored alongside filters.
-- **Acceptance Criteria**: Integration test: apply filters + sort, simulate refresh, confirm both filters and sort are restored; Clear All Filters + refresh confirms neither filters nor sort reappear.
-- **Complexity**: Low
-- **Files**: `bookstore-app/src/web/results-view.ts`, `bookstore-app/tests/web/results-view.test.ts`
-
-### TASK-024: Acceptance test for "Filtering works with sorting" scenario
-- **Dependencies**: TASK-014, TASK-021, TASK-023
-- **Requirement**: EPMCDMETST-52015 (Scenario: Filtering works with sorting)
-- **Description**: Add Gherkin-mapped scenario to acceptance suite: apply filters to Non-Fiction results, select a sort option (price-high-to-low), verify filtered results are sorted correctly and applied filters remain active.
-- **Acceptance Criteria**: New scenario passes; no regression to the original eight scenarios or to Fiction filtering; sorting + filtering parity between Fiction and Non-Fiction confirmed.
-- **Complexity**: Low
-- **Files**: `bookstore-app/tests/acceptance/non-fiction-filters.test.ts`
+**Execution evidence (2027-01-01):** Following user approval of plan and implementation, TASK-008 synchronized the permitted SDLC documentation and product changelog, including architecture §7 and DR-001–DR-006 dispositions. Independent product checks reported 11 Jest suites / 185 tests passing, typecheck, both builds and `git diff --check` passing; browser smoke confirmed the relevant filtering, pagination, refresh, Clear All and empty-state behavior. Final re-review reported no remaining FAIL. The [test traceability matrix](./test-traceability.md) maps each of the 49 normalized Jira AC entries to its scenario-level acceptance test; entries from the same scenario share a test, so this is not 49 independent test cases. Approved clarifications are mapped separately. The one-off product README update is performed by the orchestrator after verification and is not a TASK-008 documentation-agent change.
 
 ### Dependency Graph
 
 ```
-TASK-001 (scaffold)
-   │
-   ▼
-TASK-002 (Book model + Filter Catalog)
-   │
-   ├──▶ TASK-003 (seed data) ─────────┐
-   ├──▶ TASK-004 (filter validation) ─┤
-   ├──▶ TASK-005 (relative date) ─────┤
-   ├──▶ TASK-015 (add price field) ───┤
-   ├──▶ TASK-016 (Sort Option Catalog)┤
-   │                                  ▼
-   │                          TASK-006 (query builder + pagination)
-   │                                  │
-   │                                  ├──▶ TASK-017 (add sorting to query builder)
-   │                                  │         │
-   │                                  ▼         │
-   │                          TASK-007 (GET /api/search)
-   │                                  │         │
-   │                                  │    TASK-019 (add sort param to API)
-   │                                  │         │
-   ├──▶ TASK-008 (SearchFiltersPanel) │         │
-   │                │                 │         │
-   │                │            TASK-018 (add selectSort to panel)
-   │                │                 │         │
-   │                ▼                 │         │
-   │        TASK-011 (clearAll())     │         │
-   │                │                 │         │
-   │        TASK-022 (clearAll resets sort)     │
-   │                │                 │         │
-   ├──▶ TASK-012 (FilterStatePort)    │         │
-   │                │                 │         │
-   │        TASK-020 (persist sort)   │         │
-   │                │                 │         │
-   │                └────────┬────────┴─────────┘
-   │                         ▼
-   │                TASK-009 (wire UI ↔ API)
-   │                         │
-   │                         ▼
-   │                TASK-021 (handle sort + page reset)
-   │                         │
-   │                         ▼
-   │                TASK-013 (wire persistence + Clear All)
-   │                         │
-   │                         ▼
-   │                TASK-023 (wire sort persistence)
-   │                         │
-   │                         ▼
-   │                TASK-014 (new-scenario acceptance tests)
-   │                         │
-   │                         ▼
-   │                TASK-024 (sorting acceptance test)
-   ▼
-TASK-010 (original six acceptance tests)
+TASK-001 ─┬──▶ TASK-003 ─┬──▶ TASK-005 ───▶ TASK-004 ─┐
+          │              ├──▶ TASK-006 ───────────────┼──▶ TASK-007 ─▶ TASK-008
+          │              └────────────────────────────┘
+TASK-002 ────────────────────────────────────────────▶ TASK-007
 ```
+
+TASK-001 (multi-value API/query contract) and TASK-002 (UTC date semantics) are independent. TASK-003 consumes list-valued filter state. TASK-005 adds page state/navigation after the filter UI/API contract; TASK-004 then persists that page state alongside category, filters, and sort. TASK-006 covers empty/error states after UI integration. TASK-007 validates all implementation branches together; TASK-008 records the verified outcome.
 
 ### Risks and Blockers
 
-- **No human-facing UI framework decided**: TASK-008/009/018 assume a minimal vanilla TS/DOM implementation (no React/Vue dependency) to keep `bookstore-app/` lightweight and portable; flag if a specific framework is actually desired before TASK-008 starts.
-- **In-memory catalog (DR-004)** means data doesn't persist across process restarts — acceptable for capstone scope but should be called out in `bookstore-app/README.md` as a known limitation (handled in TEST/PR phase, not blocking implementation).
-- **Star-rating control semantics (architecture §8)**: clicking the same active star again (deselect) is not specified in the requirement — implementation should treat it as a no-op (stays selected) unless clarified otherwise; flagged for confirmation during code review rather than blocking planning.
-- **`localStorage` unavailability (TASK-012/020)**: the browser `FilterStatePort` adapter must degrade gracefully (no-op save/load, not throw) if `localStorage` is unavailable (e.g., private browsing mode), so filter/sort persistence failing never breaks core filtering/search.
-- **DR-008 enforcement is structural, not just documented**: TASK-011/TASK-013/TASK-022 must route `clearAll()` through the exact same `onChange` → `save()` path as every other selection — do not implement a separate "reset" code path during TASK-011/022, or the DR-008 guarantee is void.
-- **Sorting execution order (DR-013)** is critical: TASK-017 must implement Filter → Sort → Paginate in that exact sequence. Any reordering breaks the AC "applied filters remain active when sorting."
-- **Price field addition (DR-011)** approved by product owner: TASK-015 adds `price: number` to Book model. Existing filter tests must remain passing (price doesn't affect filtering, only sorting).
-- **Clear All Filters clears sort (DR-017)** approved by product owner: TASK-022 resets sort to undefined/relevance alongside clearing filters. This interpretation is confirmed; no separate sort persistence needed.
-- **Stable sort requirement (DR-015)**: TASK-017 relies on ES2019+ stable `Array.sort()`. Verify Node version >= 12 in `bookstore-app/package.json` engines field; TypeScript target should be ES2019+ in tsconfig.json.
-- **Sort option parity (DR-012)**: Fiction and Non-Fiction must have identical sort options. TASK-016 uses the same shared-catalog pattern as filters; test coverage required per DR-012 acceptance criteria.
+- **No external credentials, external API, new dependency, or human decision is required.** Implementation is scoped to the observed product repository and existing stack/configuration.
+- **Storage feature detection** must account for failure while reading the `window.localStorage` property as well as errors in `getItem`/`setItem`; otherwise URL fallback can fail before adapter error handling. TASK-004 includes tests for both.
+- **Date arithmetic is easy to implement incorrectly** around UTC boundaries, leap days, month ends, and future-dated records. TASK-002's fixed-clock boundary tests are required before relying on results.
+- **Multi-value transport and stable pagination** must preserve repeated selections and sort through every page request. After filter/sort changes, retain the current page if it exists in the updated result set; otherwise clamp to the last page, using page 1 when there are no results. TASK-001/005 tests cover end-to-end serialization, ordering, and page retention/clamping.
+- **Stale-result safety (DR-006)**: clearing previous items on failure is deliberate; never treat an API failure as a zero-result success or display books from the last query beside an error.
+- **DR-001 through DR-005 are approved implementation scope, not design blockers.** DR-006 is an implementation risk requiring remediation, not an unresolved product decision.
+- **Unresolved decisions: None.** All implementation behavior required by this plan is covered by the approved architecture and user clarifications.
 
 ---
 

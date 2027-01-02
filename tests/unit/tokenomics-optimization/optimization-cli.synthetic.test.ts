@@ -11,6 +11,7 @@ import { collectReproducibilityEvidence, reproducibilityChecks } from '../../../
 import { loadRunManifest } from '../../../src/tokenomics/optimization/run-manifest.js';
 import { captureSnapshot } from '../../../src/tokenomics/optimization/config-snapshot.js';
 import type { Experiment, RunManifest } from '../../../src/tokenomics/optimization/model.js';
+import { createConsolidatedReport, formatConsolidatedReport } from '../../../src/tokenomics/consolidated-report.js';
 
 // Synthetic metadata and telemetry only.
 function syntheticRecord(executionId: string, input: number): SpanRecord {
@@ -45,6 +46,162 @@ describe('Synthetic optimization CLI', () => {
     return { status: result.status, stdout: result.stdout.trim(), stderr: result.stderr.trim() };
   }
   function fixture(name: string, value: unknown): string { const path = join(root, name); writeFileSync(path, JSON.stringify(value)); return path; }
+  it('creates and reopens a consolidated report without a comparison, preserving unavailable evidence', () => {
+    new ExecutionStore(data).append([syntheticRecord('synthetic-run', 100)]);
+    const evidence = fixture('evidence.json', {
+      executionId: 'synthetic-run',
+      tests: [{ id: 'unit', outcome: 'pass', provenance: 'synthetic test result', exitCode: 0, passed: 1, failed: 0 }],
+      acceptance: [{ id: 'AC-1', outcome: 'fail', provenance: 'synthetic review' }],
+    });
+    const pauses = fixture('pauses.json', [{ startedAt: '2026-01-01T00:10:00Z', endedAt: '2026-01-01T00:20:00Z', provenance: 'synthetic pause' }]);
+    const result = run('consolidate', '--execution-id', 'synthetic-run', '--report', 'v1', '--evidence', evidence,
+      '--started-at', '2026-01-01T00:00:00Z', '--ended-at', '2026-01-01T01:00:00Z', '--pauses', pauses);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('Model breakdown:');
+    expect(result.stdout).toContain('Overall: failed; unavailable evidence: true');
+    const stored = JSON.parse(readFileSync(join(reports, 'v1.json'), 'utf8'));
+    expect(stored).toMatchObject({
+      comparison: null, analysis: { total: { input: { sum: 100, measuredCount: 1 } } },
+      duration: { elapsedMs: 3600000, suppliedPauseMs: 600000, pauseAdjustedMs: 3000000, source: 'explicit' },
+      evaluation: { summary: { outcome: 'failed', hasUnavailableEvidence: true, coverage: 'unknown' }, categories: {
+        requirements: { status: 'unavailable', evidenceStatus: 'not-supplied', outcome: 'unavailable' },
+        tests: { outcome: 'passed' }, acceptance: { outcome: 'failed', items: [{ outcome: 'fail' }] },
+      } },
+    });
+    const reopened = run('report', '--id', 'v1', '--format', 'json');
+    expect(reopened.status).toBe(0);
+    expect(JSON.parse(reopened.stdout)).toMatchObject({ verificationStatus: 'analysis-only-unverified', comparison: null, duration: stored.duration });
+    const text = run('report', '--id', 'v1').stdout;
+    expect(text).toContain('No comparison was performed');
+    expect(text).toContain('Elapsed duration (ms): 3600000');
+    expect(text).toContain('Supplied pauses (ms): 600000; pause-adjusted duration (ms): 3000000');
+    expect(text).toContain('Pause-adjusted elapsed duration is not active working time.');
+    const before = readFileSync(join(reports, 'v1.json'), 'utf8');
+    expect(run('consolidate', '--execution-id', 'synthetic-run', '--report', 'v1').status).toBe(1);
+    expect(readFileSync(join(reports, 'v1.json'), 'utf8')).toBe(before);
+    const oldAnalysis = run('analyze', '--execution-id', 'synthetic-run', '--report', 'analysis-only');
+    expect(oldAnalysis.status).toBe(0);
+    expect(JSON.parse(run('report', '--id', 'analysis-only', '--format', 'json').stdout)).toMatchObject({ verificationStatus: 'analysis-only-unverified', comparison: null });
+    expect(run('report', '--id', 'analysis-only').stdout).toContain('ANALYSIS ONLY / UNVERIFIED');
+    new ExecutionStore(data).append([syntheticRecord('run:sub', 50)]);
+    expect(run('consolidate', '--execution-id', 'run:sub', '--report', 'colon-id').status).toBe(0);
+  });
+  it('applies explicit model rules in consolidated JSON and text reports', () => {
+    const chat = syntheticRecord('synthetic-run', 100);
+    const tool = { ...syntheticRecord('synthetic-run', 0), recordId: 'synthetic-run:tool', spanId: 'tool', parentSpanId: 'span', operation: 'execute_tool' as const, agentName: null };
+    new ExecutionStore(data).append([chat, tool]);
+    const models = fixture('models.json', { rules: [{ alias: 'synthetic-model', canonical: 'canonical-model', source: 'synthetic' }] });
+    const result = run('consolidate', '--execution-id', 'synthetic-run', '--report', 'normalized', '--models', models);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('Workflow/model breakdown:');
+    expect(result.stdout).toContain('Agent/model breakdown (attributed calls only):');
+    const stored = JSON.parse(readFileSync(join(reports, 'normalized.json'), 'utf8'));
+    expect(stored.analysis.total.modelStatusCounts.normalized).toBe(1);
+    expect(stored.analysis.total.toolCalls).toBe(1);
+    expect(stored.analysis.workflows[0].toolCalls).toBe(1);
+    expect(stored.analysis.agents[0].toolCalls).toBe(0);
+    for (const rows of [stored.analysis.models, stored.analysis.agentModels, stored.analysis.workflowModels]) {
+      expect(rows[0]).toMatchObject({ model: '["synthetic-provider","canonical-model"]', originalModels: ['synthetic-model'], modelStatusCounts: { normalized: 1 }, total: { sum: 110 }, toolCalls: null });
+    }
+    const reopened = run('report', '--id', 'normalized').stdout;
+    expect(reopened).toContain('canonical-model');
+    expect(reopened).toContain('tool calls unavailable');
+    delete stored.analysis.workflowModels;
+    delete stored.analysis.total.modelStatusCounts;
+    for (const row of stored.analysis.models) delete row.modelStatusCounts;
+    delete stored.evaluation.summary;
+    for (const category of Object.values(stored.evaluation.categories) as Array<Record<string, unknown>>) {
+      delete category.outcome;
+      delete category.evidenceStatus;
+      delete category.reason;
+    }
+    writeFileSync(join(reports, 'legacy.json'), JSON.stringify(stored));
+    const legacy = run('report', '--id', 'legacy');
+    expect(legacy.status).toBe(0);
+    expect(legacy.stdout).toContain('Model status counts: unavailable');
+    expect(legacy.stdout).toContain('Overall: unavailable (legacy report has no evaluation summary)');
+  });
+  it('rejects invalid evidence and reports unavailable timestamps or pauses without losing valid elapsed time', () => {
+    new ExecutionStore(data).append([syntheticRecord('synthetic-run', 100)]);
+    const base = { dataDir: data, reportsDir: reports, reportName: 'v1', executionId: 'synthetic-run' };
+    expect(() => createConsolidatedReport({ ...base, evidence: { executionId: 'another-run' } })).toThrow(/does not match/);
+    expect(() => createConsolidatedReport({ ...base, evidence: null })).toThrow(/evidence must be an object/);
+    expect(existsSync(join(reports, 'v1.json'))).toBe(false);
+    const missing = createConsolidatedReport({ ...base, reportName: 'missing', startedAt: '2026-01-01T00:00:00Z' }).report;
+    expect(missing).toMatchObject({ duration: null, durationUnavailableReason: expect.stringContaining('Both execution start and end') });
+    expect(formatConsolidatedReport(missing)).toContain(`Duration unavailable: ${missing.durationUnavailableReason}`);
+    const overlap = createConsolidatedReport({ ...base, reportName: 'overlap', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T01:00:00Z', pauses: [
+      { startedAt: '2026-01-01T00:10:00Z', endedAt: '2026-01-01T00:30:00Z', provenance: 'first' },
+      { startedAt: '2026-01-01T00:20:00Z', endedAt: '2026-01-01T00:40:00Z', provenance: 'second' },
+    ] }).report;
+    expect(overlap.duration).toMatchObject({ elapsedMs: 3600000, suppliedPauseMs: null, pauseAdjustedMs: null, pauseUnavailableReason: expect.stringContaining('overlap') });
+    expect(formatConsolidatedReport(overlap)).toContain(`Pause duration unavailable: ${overlap.duration?.pauseUnavailableReason}`);
+    const created = createConsolidatedReport({ ...base, startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T01:00:00Z' });
+    expect(created.report.duration).toMatchObject({ elapsedMs: 3600000, suppliedPauseMs: null, pauseAdjustedMs: null, pauseUnavailableReason: 'No pause intervals were supplied.' });
+  });
+  it('uses explicit or matching manifest timestamps without mixing them', () => {
+    new ExecutionStore(data).append([syntheticRecord('synthetic-run', 100)]);
+    const base = { dataDir: data, reportsDir: reports, executionId: 'synthetic-run' };
+    const noManifest = createConsolidatedReport({ ...base, reportName: 'no-manifest' }).report;
+    expect(noManifest).toMatchObject({ duration: null, durationUnavailableReason: expect.stringContaining('matching run manifest') });
+    const reproducibility: NonNullable<RunManifest['reproducibility']> = {
+      baselineId: null, launchSnapshotId: 'launch', completionSnapshotId: 'completion', launchSnapshotSha256: 'a'.repeat(64), completionSnapshotSha256: 'b'.repeat(64),
+      startedAt: '2026-01-01T10:00:00+05:30', endedAt: '2026-01-01T05:30:00Z', finalState: { repositories: [] },
+      agentMappingSha256: null, modelNormalizationSha256: null, telemetryFile: { name: 'synthetic.jsonl', sha256: 'c'.repeat(64) },
+      testEvidence: [], acceptance: null, codeReview: null, delivery: { draftPr: 'unknown', humanReview: 'pending', merge: 'not-merged' }, approvals: [], externalBlockers: [],
+    };
+    const path = join(data, 'manifests', 'synthetic-run.json');
+    mkdirSync(join(data, 'manifests'), { recursive: true });
+    const writeManifest = (repro: unknown) => writeFileSync(path, JSON.stringify({ ...syntheticManifest('synthetic-run', 'synthetic'), reproducibility: repro }));
+    writeManifest(reproducibility);
+    const fromManifest = createConsolidatedReport({ ...base, reportName: 'manifest', pauses: [] }).report;
+    expect(fromManifest.duration).toMatchObject({ source: 'manifest', startedAt: reproducibility.startedAt, endedAt: reproducibility.endedAt, elapsedMs: 3600000, suppliedPauseMs: 0, pauseAdjustedMs: 3600000 });
+    const explicit = createConsolidatedReport({ ...base, reportName: 'explicit', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:00:01Z' }).report;
+    expect(explicit.duration).toMatchObject({ source: 'explicit', elapsedMs: 1000 });
+    const partial = createConsolidatedReport({ ...base, reportName: 'partial', startedAt: reproducibility.startedAt }).report;
+    expect(partial).toMatchObject({ duration: null, durationUnavailableReason: expect.stringContaining('not mixed') });
+    writeManifest({ ...reproducibility, startedAt: '2026-02-30T00:00:00Z' });
+    expect(createConsolidatedReport({ ...base, reportName: 'bad-manifest' }).report).toMatchObject({ duration: null, durationUnavailableReason: expect.stringContaining('Run manifest timestamps are invalid') });
+    const { startedAt: _missingStart, ...withoutStart } = reproducibility;
+    writeManifest(withoutStart);
+    expect(createConsolidatedReport({ ...base, reportName: 'missing-manifest-time' }).report).toMatchObject({ duration: null, durationUnavailableReason: expect.stringContaining('Run manifest timestamps are invalid') });
+    writeManifest({ ...reproducibility, startedAt: '2026-01-02T00:00:00Z' });
+    expect(createConsolidatedReport({ ...base, reportName: 'reversed-manifest' }).report).toMatchObject({ duration: null, durationUnavailableReason: expect.stringContaining('must not precede') });
+    writeFileSync(path, JSON.stringify(syntheticManifest('synthetic-run', 'synthetic')));
+    expect(createConsolidatedReport({ ...base, reportName: 'manifest-no-times' }).report).toMatchObject({ duration: null, durationUnavailableReason: expect.stringContaining('no execution timestamps') });
+  });
+  it('handles invalid timestamps and pause intervals, timezones and fractional milliseconds', () => {
+    new ExecutionStore(data).append([syntheticRecord('synthetic-run', 100)]);
+    const base = { dataDir: data, reportsDir: reports, executionId: 'synthetic-run' };
+    const window = { startedAt: '2026-01-01T10:00:00+05:30', endedAt: '2026-01-01T05:30:00Z' };
+    const pause = { startedAt: '2026-01-01T05:00:00Z', endedAt: '2026-01-01T10:40:00+05:30', provenance: 'synthetic pause' };
+    const valid = createConsolidatedReport({ ...base, ...window, pauses: [pause], reportName: 'valid-zone' }).report;
+    expect(valid.duration).toMatchObject({ ...window, pauses: [pause], elapsedMs: 3600000, suppliedPauseMs: 600000, pauseAdjustedMs: 3000000 });
+    const noPause = createConsolidatedReport({ ...base, ...window, reportName: 'no-pause' }).report;
+    expect(noPause.duration).toMatchObject({ suppliedPauseMs: null, pauseAdjustedMs: null, pauseUnavailableReason: 'No pause intervals were supplied.' });
+    for (const [index, invalid] of [
+      { startedAt: '2026-02-30T00:00:00Z', endedAt: '2026-03-01T00:00:00Z' },
+      { startedAt: '2026-01-01T00:00:00', endedAt: '2026-01-01T01:00:00Z' },
+      { startedAt: '2026-01-02T00:00:00Z', endedAt: '2026-01-01T00:00:00Z' },
+      { startedAt: '2026-01-01T00:00:00.0009Z', endedAt: '2026-01-01T00:00:00.0001Z' },
+    ].entries()) {
+      const report = createConsolidatedReport({ ...base, ...invalid, reportName: `invalid-${index}` }).report;
+      expect(report.duration).toBeNull();
+      expect(report.durationUnavailableReason).toBeTruthy();
+    }
+    const precise = createConsolidatedReport({ ...base, reportName: 'precise', startedAt: '2026-01-01T00:00:00.0001Z', endedAt: '2026-01-01T00:00:00.0009Z' }).report;
+    expect(precise.duration?.elapsedMs).toBeCloseTo(0.8, 10);
+    for (const [index, pauses] of [
+      'not an array',
+      [{ ...pause, startedAt: 'invalid' }],
+      [{ ...pause, endedAt: '2026-01-01T06:00:00Z' }],
+      [{ ...pause, startedAt: '2026-01-01T05:00:00.0009Z', endedAt: '2026-01-01T05:00:00.0001Z' }],
+    ].entries()) {
+      const report = createConsolidatedReport({ ...base, ...window, pauses, reportName: `invalid-pause-${index}` }).report;
+      expect(report.duration).toMatchObject({ elapsedMs: 3600000, suppliedPauseMs: null, pauseAdjustedMs: null });
+      expect(report.duration?.pauseUnavailableReason).toBeTruthy();
+    }
+  });
   it('compares real captured git snapshots and records product drift', () => {
     const repo = join(root, 'repo'); mkdirSync(repo);
     execFileSync('git', ['init', repo], { stdio: 'ignore' });
@@ -351,7 +508,9 @@ describe('Synthetic optimization CLI', () => {
     expect(existsSync(join(reports, 'synthetic-unreadable-annotation.json'))).toBe(false);
     expect(readFileSync(experimentPath, 'utf8')).toBe(experimentBefore);
     rmSync(annotationPath, { recursive: true });
-    expect(run('report', '--id', 'synthetic-analysis').status).toBe(1);
+    const analysisOnly = run('report', '--id', 'synthetic-analysis');
+    expect(analysisOnly.status).toBe(0);
+    expect(analysisOnly.stdout).toContain('ANALYSIS ONLY / UNVERIFIED');
     expect(existsSync(join(data, 'baseline-annotations', 'synthetic-baseline.json'))).toBe(false);
   });
 });

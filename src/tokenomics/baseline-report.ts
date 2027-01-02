@@ -303,6 +303,7 @@ function buildCostSummary(
 }
 
 export function matchesFilter(record: SpanRecord, filter: ReportFilter): boolean {
+  if (record.attributionOnly) return false;
   if (filter.executionId && record.executionId !== filter.executionId) return false;
   if (filter.jiraKey && record.jiraKey !== filter.jiraKey) return false;
   return true;

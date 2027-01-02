@@ -17,7 +17,8 @@ export class SpanTree {
   }
 
   parentOf(record: SpanRecord): SpanRecord | undefined {
-    return record.parentSpanId ? this.byKey.get(`${record.traceId}:${record.parentSpanId}`) : undefined;
+    const parent = record.parentSpanId ? this.byKey.get(`${record.traceId}:${record.parentSpanId}`) : undefined;
+    return parent?.executionId === record.executionId ? parent : undefined;
   }
 
   attribute(record: SpanRecord): AgentAttribution {
@@ -39,7 +40,10 @@ export class SpanTree {
       visited.add(parent.recordId);
 
       if (parent.operation === 'invoke_agent') {
-        return parent.agentName ? attributed(parent, parent.agentName, 'ancestor-invoke-agent') : { status: 'unattributed', reason: 'agent-span-without-name' };
+        if (parent.agentName) return attributed(parent, parent.agentName, 'ancestor-invoke-agent');
+        return record.agentName
+          ? attributed(record, record.agentName, 'span-attribute')
+          : { status: 'unattributed', reason: 'agent-span-without-name' };
       }
       current = parent;
     }

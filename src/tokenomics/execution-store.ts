@@ -92,11 +92,18 @@ export class ExecutionStore {
   }
 
   append(records: readonly SpanRecord[]): AppendResult {
-    const known = new Set(this.readAll().records.map((r) => r.recordId));
+    const known = new Map(this.readAll().records.map((record) => [record.recordId, record]));
     const fresh: SpanRecord[] = [];
     for (const record of records) {
-      if (known.has(record.recordId)) continue;
-      known.add(record.recordId);
+      const existing = known.get(record.recordId);
+      if (existing) {
+        if (existing.executionId !== record.executionId || existing.jiraKey !== record.jiraKey ||
+            existing.attributionOnly !== record.attributionOnly) {
+          throw new Error(`Span ${record.recordId} conflicts with its existing execution, Jira correlation, or selection role.`);
+        }
+        continue;
+      }
+      known.set(record.recordId, record);
       fresh.push(record);
     }
 
@@ -108,8 +115,11 @@ export class ExecutionStore {
   }
 }
 
+export function isSnapshotName(name: string): boolean {
+  return SNAPSHOT_NAME.test(name) && !name.includes('..');
+}
 export function assertSnapshotName(name: string): void {
-  if (!SNAPSHOT_NAME.test(name) || name.includes('..')) {
+  if (!isSnapshotName(name)) {
     throw new Error(`Invalid name "${name}". Use 1-64 characters: letters, digits, ".", "_" or "-", starting with a letter or digit.`);
   }
 }
@@ -136,6 +146,13 @@ export function writeReportFile(reportsDir: string, fileName: string, report: un
   assertSnapshotName(fileName.replace(/\.json$/, ''));
   mkdirSync(reportsDir, { recursive: true });
   const filePath = join(reportsDir, fileName.endsWith('.json') ? fileName : `${fileName}.json`);
-  writeFileSync(filePath, `${JSON.stringify(report, null, 2)}\n`);
+  try {
+    writeFileSync(filePath, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });
+  } catch (error: unknown) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'EEXIST') {
+      throw new Error(`Report "${fileName}" already exists and will not be overwritten.`);
+    }
+    throw error;
+  }
   return filePath;
 }

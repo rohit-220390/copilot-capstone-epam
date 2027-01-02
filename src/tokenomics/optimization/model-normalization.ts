@@ -3,7 +3,8 @@ import { object, parseJson, string } from './json-store.js';
 
 export interface ModelRule { alias: string; canonical: string; source: string }
 export interface ModelNormalization { rules: ModelRule[] }
-export interface NormalizedModel { original: string | null; normalized: string | null; recognized: boolean }
+export type ModelStatus = 'normalized' | 'canonical' | 'unmapped' | 'unconfigured' | 'missing';
+export interface NormalizedModel { original: string | null; normalized: string | null; recognized: boolean | null; status: ModelStatus }
 
 export function validateModelNormalization(value: unknown): ModelNormalization {
   const root = object(value, 'model normalization', ['rules']);
@@ -20,7 +21,10 @@ export function validateModelNormalization(value: unknown): ModelNormalization {
 }
 export function loadModelNormalization(path: string): ModelNormalization { return validateModelNormalization(parseJson(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''), path)); }
 export function normalizeModel(original: string | null, config?: ModelNormalization): NormalizedModel {
-  if (original === null) return { original: null, normalized: null, recognized: false };
-  const rule = config?.rules.find((entry) => entry.alias === original);
-  return rule ? { original, normalized: rule.canonical, recognized: true } : { original, normalized: original, recognized: false };
+  if (original === null) return { original: null, normalized: null, recognized: null, status: 'missing' };
+  if (!config) return { original, normalized: original, recognized: null, status: 'unconfigured' };
+  const rule = config.rules.find((entry) => entry.alias === original);
+  if (rule) return { original, normalized: rule.canonical, recognized: true, status: rule.canonical === original ? 'canonical' : 'normalized' };
+  if (config.rules.some((entry) => entry.canonical === original)) return { original, normalized: original, recognized: true, status: 'canonical' };
+  return { original, normalized: original, recognized: false, status: 'unmapped' };
 }

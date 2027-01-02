@@ -19,6 +19,9 @@ import { captureSnapshot, verifySnapshot } from './config-snapshot.js';
 import { coverageThresholds } from './integrity.js';
 import { buildOptimizationReport } from './recommendations.js';
 import type { ComparisonMode } from './model.js';
+import { createConsolidatedReport, formatConsolidatedReport, type ConsolidatedReport } from '../consolidated-report.js';
+import { redact } from '../../security/redactor.js';
+import { validateCorrelation } from '../ingest.js';
 
 const REAL_BASELINE = 'phase1-EPMCDMETST-52015-through-pr-gate';
 const REAL_LIMITATIONS = [
@@ -33,6 +36,7 @@ const REAL_LIMITATIONS = [
 const USAGE = [
   'Usage: tokenomics:optimize <command> [options]',
   '  analyze (--baseline ID | --execution-id ID...) [--mapping FILE] [--models FILE] [--report NAME]',
+  '  consolidate --execution-id ID --report NAME [--evidence FILE] [--started-at ISO --ended-at ISO] [--pauses FILE] [--mapping FILE] [--models FILE]',
   '  compare --experiment ID [--mode v2|legacy] [--manifest-dir DIR] [--mapping FILE] [--models FILE] [--report NAME]',
   '  report --id NAME [--format text|json]',
   '  annotation create (--file FILE | --baseline ID)',
@@ -64,6 +68,7 @@ function validateArgs(args: Args): void {
   if (!command && args.help && args.positional.length === 0 && [...args.values.keys()].every((key) => key === 'data-dir' || key === 'reports-dir') && [...args.values.values()].every((items) => items.length === 1)) return;
   const specifications: Record<string, string[]> = {
     analyze: ['baseline', 'execution-id', 'mapping', 'models', 'report'],
+    consolidate: ['execution-id', 'report', 'evidence', 'started-at', 'ended-at', 'pauses', 'mapping', 'models'],
     compare: ['experiment', 'mode', 'manifest-dir', 'mapping', 'models', 'report', 'input-coverage', 'output-coverage'],
     report: ['id', 'format', 'manifest-dir', 'mapping', 'models'],
     'annotation create': ['file', 'baseline'], 'annotation show': ['baseline'],
@@ -88,7 +93,10 @@ function validateArgs(args: Args): void {
     });
   }
   for (const name of ['baseline', 'experiment']) { const id = option(args, name); if (id !== undefined) assertSnapshotName(id); }
-  for (const id of args.values.get('execution-id') ?? []) assertSnapshotName(id);
+  for (const id of args.values.get('execution-id') ?? []) {
+    if (key === 'consolidate') validateCorrelation({ executionId: id });
+    else assertSnapshotName(id);
+  }
   if (option(args, 'id') !== undefined) assertSnapshotName(key === 'report' ? option(args, 'id')!.replace(/\.json$/, '') : option(args, 'id')!);
   if (option(args, 'report') !== undefined) assertSnapshotName(option(args, 'report')!.replace(/\.json$/, ''));
 }
@@ -188,6 +196,19 @@ export function runOptimizationCli(tokens = process.argv.slice(2)): void {
       const annotation = optionalAnnotation(resolved.dataDir, analysis.baselineId);
       printReport(createOptimizationReport(resolved.reportsDir, reportName(args), analysis, null, new Date(), annotation)); return;
     }
+    if (command === 'consolidate') {
+      const evidencePath = option(args, 'evidence');
+      const pausesPath = option(args, 'pauses');
+      const result = createConsolidatedReport({
+        dataDir: resolved.dataDir, reportsDir: resolved.reportsDir,
+        executionId: required(args, 'execution-id'), reportName: required(args, 'report'),
+        evidence: evidencePath ? readValue(evidencePath) : undefined,
+        startedAt: option(args, 'started-at'), endedAt: option(args, 'ended-at'),
+        pauses: pausesPath ? readValue(pausesPath) : undefined,
+        ...selectedConfig(args),
+      });
+      console.log(formatConsolidatedReport(result.report)); console.log(`JSON report: ${result.path}`); return;
+    }
     if (command === 'annotation') {
       if (subcommand === 'show') { console.log(JSON.stringify(loadBaselineAnnotation(resolved.dataDir, required(args, 'baseline')), null, 2)); return; }
       const file = option(args, 'file'); const baselineId = option(args, 'baseline');
@@ -204,8 +225,20 @@ export function runOptimizationCli(tokens = process.argv.slice(2)): void {
       const id = required(args, 'id').replace(/\.json$/, ''); const format = option(args, 'format') ?? 'text';
       if (format !== 'text' && format !== 'json') throw new Error('--format must be text or json.');
       const value = readValue(recordPath(resolved.reportsDir, '', id));
-      if (typeof value !== 'object' || value === null || !('analysis' in value) || !('comparison' in value) || !value.comparison) throw new Error('Stored report does not contain a comparison.');
+      if (typeof value !== 'object' || value === null || !('analysis' in value) || !('comparison' in value)) throw new Error('Stored report is invalid.');
+      if ('kind' in value && value.kind === 'tokenomics-v1') {
+        if (value.comparison !== null) throw new Error('Consolidated analysis-only report cannot contain a comparison.');
+        const report = value as ConsolidatedReport;
+        if (format === 'json') console.log(JSON.stringify({ ...report, verificationStatus: 'analysis-only-unverified' }, null, 2));
+        else console.log(formatConsolidatedReport(report));
+        return;
+      }
       const report = value as OptimizationReport;
+      if (report.comparison === null) {
+        if (format === 'json') console.log(JSON.stringify({ ...report, verificationStatus: 'analysis-only-unverified' }, null, 2));
+        else console.log(`ANALYSIS ONLY / UNVERIFIED\n${formatAnalysis(report.analysis, report)}`);
+        return;
+      }
       if (report.comparison!.mode === 'v2') {
         const verified = revalidateV2Report(report, args, resolved.dataDir, store);
         if (format === 'json') console.log(JSON.stringify(verified, null, 2));
@@ -265,7 +298,7 @@ export function runOptimizationCli(tokens = process.argv.slice(2)): void {
     throw new Error(USAGE);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unexpected failure.';
-    console.error(`tokenomics:optimize: ${message}`); process.exitCode = 1;
+    console.error(redact(`tokenomics:optimize: ${message}`)); process.exitCode = 1;
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) runOptimizationCli();

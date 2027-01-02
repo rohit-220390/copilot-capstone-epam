@@ -58,8 +58,8 @@ interface MeasuredValue { value: number | null; coverage: MetricCoverage | null 
 function token(value: TokenTotal | undefined): MeasuredValue {
   return value ? { value: value.sum, coverage: { measuredCount: value.measuredCount, unavailableCount: value.unavailableCount, complete: value.complete } } : { value: null, coverage: null };
 }
-function count(value: number | undefined): MeasuredValue {
-  return value === undefined ? { value: null, coverage: null } : { value, coverage: { measuredCount: 1, unavailableCount: 0, complete: true } };
+function count(value: number | null | undefined): MeasuredValue {
+  return value == null ? { value: null, coverage: null } : { value, coverage: { measuredCount: 1, unavailableCount: 0, complete: true } };
 }
 function compareMetric(before: MeasuredValue, after: MeasuredValue, integrity: IntegrityResult): MetricComparison {
   const partial = [before.coverage, after.coverage].some((coverage) => coverage !== null && coverage.measuredCount > 0 && coverage.unavailableCount > 0);

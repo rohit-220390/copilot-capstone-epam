@@ -1,4 +1,5 @@
 ﻿import { assertSnapshotName } from '../execution-store.js';
+import { parseTimestamp, TimestampError } from '../timestamp.js';
 import type { BaselineAnnotation, RunManifest } from './model.js';
 import { bool, createJson, modelConfiguration, nullableString, object, readJson, recordPath, string, stringArray } from './json-store.js';
 
@@ -11,19 +12,6 @@ function sha256(value: unknown, label: string): void {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new Error(`${label} must be a lowercase SHA-256 digest.`);
 }
 function nullableSha256(value: unknown, label: string): void { if (value !== null) sha256(value, label); }
-function timestamp(value: unknown, label: string): number {
-  const text = string(value, label);
-  // Require an explicit timezone rather than letting Date.parse use local time.
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(text)) throw new Error(`${label} must be an ISO timestamp.`);
-  const date = /^(\d{4})-(\d{2})-(\d{2})/.exec(text)!;
-  const year = Number(date[1]); const month = Number(date[2]); const day = Number(date[3]);
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  if (month < 1 || month > 12 || day < 1 || day > days[month - 1]!) throw new Error(`${label} must be an ISO timestamp.`);
-  const parsed = Date.parse(text);
-  if (!Number.isFinite(parsed)) throw new Error(`${label} must be an ISO timestamp.`);
-  return parsed;
-}
 function repositories(value: unknown, label: string): void {
   const state = object(value, label, ['repositories']);
   if (!Array.isArray(state.repositories)) throw new Error(`${label}.repositories must be an array.`);
@@ -36,12 +24,12 @@ function repositories(value: unknown, label: string): void {
   }
 }
 function validateReproducibility(value: unknown): void {
-  const item = object(value, 'reproducibility', ['baselineId', 'launchSnapshotId', 'completionSnapshotId', 'launchSnapshotSha256', 'completionSnapshotSha256', 'startedAt', 'endedAt', 'finalState', 'agentMappingSha256', 'modelNormalizationSha256', 'telemetryFile', 'testEvidence', 'acceptance', 'codeReview', 'delivery', 'approvals', 'externalBlockers']);
+  const item = object(value, 'reproducibility', ['baselineId', 'launchSnapshotId', 'completionSnapshotId', 'launchSnapshotSha256', 'completionSnapshotSha256', 'finalState', 'agentMappingSha256', 'modelNormalizationSha256', 'telemetryFile', 'testEvidence', 'acceptance', 'codeReview', 'delivery', 'approvals', 'externalBlockers'], ['startedAt', 'endedAt']);
   if (item.baselineId !== null) assertSnapshotName(string(item.baselineId, 'baselineId'));
   assertSnapshotName(string(item.launchSnapshotId, 'launchSnapshotId'));
   assertSnapshotName(string(item.completionSnapshotId, 'completionSnapshotId'));
   sha256(item.launchSnapshotSha256, 'launchSnapshotSha256'); sha256(item.completionSnapshotSha256, 'completionSnapshotSha256');
-  if (timestamp(item.endedAt, 'endedAt') < timestamp(item.startedAt, 'startedAt')) throw new Error('endedAt must not precede startedAt.');
+  if (parseTimestamp(item.endedAt, 'endedAt') < parseTimestamp(item.startedAt, 'startedAt')) throw new TimestampError('endedAt must not precede startedAt.');
   repositories(item.finalState, 'finalState');
   nullableSha256(item.agentMappingSha256, 'agentMappingSha256'); nullableSha256(item.modelNormalizationSha256, 'modelNormalizationSha256');
   const telemetry = object(item.telemetryFile, 'telemetryFile', ['name', 'sha256']);

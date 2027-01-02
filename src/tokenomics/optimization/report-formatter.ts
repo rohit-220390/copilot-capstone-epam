@@ -36,6 +36,16 @@ function details(comparison: ComparisonResult): string[] {
 function evidenceLines(comparison: ComparisonResult): string[] {
   return comparison.runEvidence ? ['', 'Per-run structured evidence:', ...comparison.runEvidence.map((item) => `${item.side} ${item.executionId}: ${JSON.stringify(item.evidence)}`)] : [];
 }
+export function formatModelBreakdowns(analysis: AnalysisResult): string[] {
+  const rows = (items: AnalysisResult['models']): string[] => items.map((row) =>
+    `- ${row.key}; calls ${row.modelCalls}; tool calls unavailable; input ${value(row.input.sum)}; output ${value(row.output.sum)}; total ${value(row.total.sum)}; unattributed ${row.unattributedCalls}; originals ${JSON.stringify(row.originalModels ?? [])}; model status ${row.modelStatusCounts ? JSON.stringify(row.modelStatusCounts) : 'unavailable'}; unrecognized ${value(row.unrecognizedModelCalls)}`);
+  return [
+    '', `Model status counts: ${analysis.total.modelStatusCounts ? JSON.stringify(analysis.total.modelStatusCounts) : 'unavailable'}`,
+    '', 'Model breakdown:', ...rows(analysis.models),
+    '', 'Workflow/model breakdown:', ...rows(analysis.workflowModels ?? []),
+    '', 'Agent/model breakdown (attributed calls only):', ...rows(analysis.agentModels),
+  ];
+}
 export function formatAnalysis(analysis: AnalysisResult, report?: OptimizationReport): string {
   const comparison = report?.comparison ?? null;
   const annotation = report?.baselineAnnotation;
@@ -48,6 +58,7 @@ export function formatAnalysis(analysis: AnalysisResult, report?: OptimizationRe
       lines.push(`- #${recommendation.rank} ${recommendation.target}: ${statement} Evidence: ${evidence.join('; ')} Caveat: ${recommendation.caveat}`);
     }
     if (!report?.recommendations.length) lines.push('- No evidence-backed recommendations available.');
+    lines.push(...formatModelBreakdowns(analysis));
     return [lines.join('\n').replace(/-?\d[\d,]*(?:\.\d+)?\s*%/g, '[percentage omitted]'), ...evidenceLines(comparison)].join('\n');
   }
   const lines = [
@@ -56,8 +67,10 @@ export function formatAnalysis(analysis: AnalysisResult, report?: OptimizationRe
     `Baseline ID: ${comparison?.baselineId ?? analysis.baselineId ?? 'unavailable'}`,
     `Experiment ID: ${comparison?.experimentId ?? 'unavailable'}`,
     `Validity: ${comparison?.integrity.state ?? 'analysis only'}`,
-    `Baseline tokens: ${value(comparison?.baseline.totalTokens ?? (analysis.side === 'baseline' ? analysis.total.total.sum : null))}`,`Baseline input/output: ${value(comparison?.baseline.totalInput ?? (analysis.side === 'baseline' ? analysis.total.input.sum : null))}/${value(comparison?.baseline.totalOutput ?? (analysis.side === 'baseline' ? analysis.total.output.sum : null))}`,
-    `Optimized tokens: ${value(comparison?.optimized.totalTokens ?? null)}`,`Optimized input/output: ${value(comparison?.optimized.totalInput ?? null)}/${value(comparison?.optimized.totalOutput ?? null)}`,
+    ...(!comparison && analysis.side === 'executions'
+      ? [`Selected execution tokens: ${value(analysis.total.total.sum)}`, `Selected input/output: ${value(analysis.total.input.sum)}/${value(analysis.total.output.sum)}`]
+      : [`Baseline tokens: ${value(comparison ? comparison.baseline.totalTokens : analysis.total.total.sum)}`, `Baseline input/output: ${value(comparison ? comparison.baseline.totalInput : analysis.total.input.sum)}/${value(comparison ? comparison.baseline.totalOutput : analysis.total.output.sum)}`,
+        `Optimized tokens: ${value(comparison?.optimized.totalTokens ?? null)}`, `Optimized input/output: ${value(comparison?.optimized.totalInput ?? null)}/${value(comparison?.optimized.totalOutput ?? null)}`]),
     ...(comparison ? [`Total result: ${metricText(comparison.total)}`, `Total ${coverage(comparison.total)}`] : ['Savings: unavailable', 'Savings percentage: unavailable']),
     `Model differences: ${comparison?.modelDifferences.changed ? 'yes' : comparison ? 'no' : 'unavailable'}`,
     `Request/response spelling disagreements: ${analysis.models.reduce((sum, row) => sum + (row.requestResponseDisagreement ?? 0), 0)}`,
@@ -68,12 +81,19 @@ export function formatAnalysis(analysis: AnalysisResult, report?: OptimizationRe
   const agents = comparison
     ? comparison.agentBreakdown.map((agent) => ({ ...agent, baselineCacheWrite: agent.metrics.cacheWrite.baseline, optimizedCacheWrite: agent.metrics.cacheWrite.optimized }))
     : analysis.agents.map((row) => ({ agent: row.key, nameSource: row.nameSource ?? 'telemetry', runtimeIds: row.runtimeIds ?? [], baselineTokens: row.total.sum, optimizedTokens: null, savings: null, baselineCalls: row.modelCalls, optimizedCalls: null, baselineCache: row.cacheRead.sum, optimizedCache: null, baselineCacheWrite: row.cacheWrite.sum, optimizedCacheWrite: null }));
-  for (const agent of agents) lines.push(`- ${agent.agent}; name source: ${agent.nameSource}; runtime IDs: ${agent.runtimeIds.join(', ') || 'unavailable'}; baseline: ${value(agent.baselineTokens)}; optimized: ${value(agent.optimizedTokens)}; ${comparison?.integrity.state === 'comparable' && !comparison.evidencePins ? `savings: ${value(agent.savings)}` : 'no savings claim'}; calls: ${value(agent.baselineCalls)}/${value(agent.optimizedCalls)}; cache-read: ${value(agent.baselineCache)}/${value(agent.optimizedCache)}; cache-write: ${value(agent.baselineCacheWrite)}/${value(agent.optimizedCacheWrite)}`);
+  for (const agent of agents) {
+    if (!comparison && analysis.side === 'executions') {
+      lines.push(`- ${agent.agent}; name source: ${agent.nameSource}; runtime IDs: ${agent.runtimeIds.join(', ') || 'unavailable'}; selected tokens: ${value(agent.baselineTokens)}; calls: ${value(agent.baselineCalls)}; cache-read: ${value(agent.baselineCache)}; cache-write: ${value(agent.baselineCacheWrite)}; no savings claim`);
+    } else {
+      lines.push(`- ${agent.agent}; name source: ${agent.nameSource}; runtime IDs: ${agent.runtimeIds.join(', ') || 'unavailable'}; baseline: ${value(agent.baselineTokens)}; optimized: ${value(agent.optimizedTokens)}; ${comparison?.integrity.state === 'comparable' && !comparison.evidencePins ? `savings: ${value(agent.savings)}` : 'no savings claim'}; calls: ${value(agent.baselineCalls)}/${value(agent.optimizedCalls)}; cache-read: ${value(agent.baselineCache)}/${value(agent.optimizedCache)}; cache-write: ${value(agent.baselineCacheWrite)}/${value(agent.optimizedCacheWrite)}`);
+    }
+  }
   lines.push('', 'Context efficiency (measured metadata only):', `Mapping source: ${analysis.mappingSource ?? 'unavailable'}`);
   for (const row of analysis.agents) lines.push(`- ${row.key}; input per measured call: ${value(row.inputPerMeasuredCall)}; input per invocation: ${value(row.inputPerInvocation)}${row.invocationRatioPartial ? ' (partial)' : ''}; input share: ${pct(row.inputSharePct ?? null)}; calls: ${row.modelCalls}`);
   lines.push(`Repeated model-call groups: ${analysis.patterns.repeatedModelCallGroups ?? 'unavailable'}; repeated invocation groups: ${analysis.patterns.repeatedInvocationGroups}`);
   lines.push('', 'Workflow breakdown:');
-  for (const row of analysis.workflows) lines.push(`- ${row.key}; input ${value(row.input.sum)}; output ${value(row.output.sum)}; total ${value(row.total.sum)}; model calls ${row.modelCalls}; tool calls ${row.toolCalls}; invocations ${row.invocations}; failed ${row.failedCalls}; unattributed ${row.unattributedCalls}; delegations ${row.delegations}`);
+  for (const row of analysis.workflows) lines.push(`- ${row.key}; input ${value(row.input.sum)}; output ${value(row.output.sum)}; total ${value(row.total.sum)}; model calls ${row.modelCalls}; tool calls ${value(row.toolCalls)}; invocations ${row.invocations}; failed ${row.failedCalls}; unattributed ${row.unattributedCalls}; delegations ${row.delegations}`);
+  lines.push(...formatModelBreakdowns(analysis));
   if (comparison) {
     lines.push(...details(comparison), ...evidenceLines(comparison));
     lines.push('', 'Integrity checks:');

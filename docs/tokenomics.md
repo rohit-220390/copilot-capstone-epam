@@ -1,9 +1,10 @@
-> **Current status (2026-12-29):** The Phase 1 text below is preserved as historical documentation. Its statements that Phase 2 is not implemented and that only synthetic telemetry has been observed predate the Phase 2 work and the provisional baseline in section 12. Phase 3 remains unimplemented.
+# Tokenomics: Observability, Analysis and Reporting
 
-# Tokenomics — Phase 1: Observability and Baseline
-
-> **Source:** Tokenomics capability request (no Jira ID assigned). This document describes the
-> implemented Phase 1 module in `src/tokenomics/`. Phases 2 and 3 are not implemented.
+> **Source:** Tokenomics capability requests (no Jira ID assigned). Sections 1–10 describe the
+> Phase 1 foundations; dated observations and benchmark plans are historical. Section 12 covers
+> analysis and comparison, section 13 retains the separately approved v2 benchmark plan, and
+> section 14 is the current guide to scoped ingestion, evidence evaluation and consolidated
+> reporting. This document does not establish a benchmark result.
 
 ## 1. Purpose
 
@@ -16,7 +17,8 @@ Nothing is estimated from prompt length, response length, file size or character
 The SDLC agents run inside VS Code Copilot Chat (`.github/agents/*.agent.md`); model calls are made
 by the Copilot runtime, not by this repository's TypeScript. Tokenomics therefore **observes** the
 runtime's OpenTelemetry output after the fact. It does not wrap, modify or replace agents,
-orchestration, hooks, skills, prompts or instructions.
+orchestration, hooks, skills, prompts or instructions. The following diagram shows the Phase 1
+flow; later analysis and reporting are described in sections 12 and 14.
 
 ```
 VS Code Copilot Chat (agents, subagents, tools)
@@ -186,10 +188,11 @@ one child call failed and has no usage).
 
 ## 7. Persistence
 
-- `tokenomics/data/executions.jsonl` — append-only; duplicates (same `traceId:spanId`) are skipped on
-  write and collapsed on read (first occurrence wins), so re-ingesting a file is safe. Records from an
-  older `schemaVersion` are ignored on read (`outdatedSchemaLines`), so re-ingesting the original
-  telemetry file replaces them.
+- `tokenomics/data/executions.jsonl` — append-only; duplicates (same `traceId:spanId`) with the same
+  execution, Jira correlation and selection role are skipped on write and collapsed on read (first
+  occurrence wins). Conflicting associations are rejected. Records from an older `schemaVersion`
+  are ignored on read (`outdatedSchemaLines`); re-ingesting original telemetry can append current
+  records without removing the old lines. See section 14 for scoped re-ingestion conditions.
 - `tokenomics/data/baselines/<name>.json` — immutable; writing an existing name fails.
 - `tokenomics/reports/<name>.json` — generated reports.
 - Directories are configurable via `--data-dir`/`--reports-dir` or `TOKENOMICS_DATA_DIR`/`TOKENOMICS_REPORTS_DIR`.
@@ -211,6 +214,10 @@ notional rate unless the owner supplies contract pricing.
 
 ## 9. CLI Usage
 
+These Phase 1 examples use unscoped ingestion; the execution ID alone does not isolate a run.
+For trace and time-window selection, see [scoped ingestion](#scoped-ingestion). The paths and IDs
+are placeholders.
+
 ```powershell
 npm run tokenomics -- ingest --file C:\Users\<you>\copilot-otel\copilot-spans.jsonl --execution-id run-001 --jira-key ABC-123
 npm run tokenomics -- report --jira-key ABC-123 --pricing tokenomics\config\pricing.json
@@ -221,23 +228,26 @@ On Windows PowerShell, if npm does not forward flags, use `npx tsx src/tokenomic
 
 ## 10. Limitations and Assumptions
 
-- Live telemetry has only been captured from interactive Copilot Chat sessions, not yet from a full
-  SDLC orchestrator run with subagents. Repository tests use synthetic fixtures that copy the Agent
-  Host record structure, with invented values.
+- Historical observation from the initial live telemetry capture in section 4.1: only interactive
+  Copilot Chat sessions, not a full SDLC orchestrator run with subagents, had been captured.
+  Subagent `invoke_agent` spans and their display names had not yet been observed. Repository tests
+  use synthetic fixtures that copy the Agent Host record structure, with invented values.
 - The extension emitter writes `prompt_tokens ?? 0`, so a provider omitting a count can surface as a
   measured `0`. This cannot be distinguished at ingestion.
-- Subagent `invoke_agent` spans and their display names have not yet been observed live.
 - Chats of an unfinished agent turn stay `broken-parent-chain` until the turn's `invoke_agent` span is
-  exported. Re-ingest after the turn finishes.
-- A span whose parent was exported in a different file resolves once both files are ingested.
+  exported. Re-ingestion after the turn finishes is subject to the conditions in section 14.
+- A span whose parent was exported in a different file can resolve when both are ingested under the
+  same execution, subject to those conditions.
 - Real-time collection (OTLP receiver) is not implemented. A receiver can be added behind `TelemetrySource`.
 
-## 11. Future Phases (not implemented)
+## 11. Later Analysis and Evaluation
 
-- **Phase 2 — Optimization:** compare immutable baselines with later executions via `executionId`
-  and baseline `recordIds`. Calculate savings only when both sides have measured usage.
-- **Phase 3 — Evaluation:** a separate module consuming `SpanRecord`s and SDLC quality evidence.
-  It must define its methodology before scoring and must not change ingestion.
+- **Analysis and comparison:** section 12 describes aggregation and comparison of existing
+  executions and immutable baselines. Savings claims require the applicable comparison and
+  measurement eligibility checks; measured values alone do not establish comparability.
+- **Evidence evaluation:** section 14 describes the implemented evaluator, which evaluates
+  explicitly supplied assertions. It does not infer missing evidence or independently establish
+  complete quality coverage.
 
 
 ## 12. Phase 2 — Optimization and Efficiency Framework
@@ -245,7 +255,7 @@ On Windows PowerShell, if npm does not forward flags, use `npx tsx src/tokenomic
 **Approval:** The user approved the Phase 2 plan and comparison policy by direct chat on
 2026-12-29. No Jira ID is assigned to this capability; the Jira key below identifies the
 baseline story, not the Phase 2 requirement. The implementation was verified on 2026-12-29
-(tests, typecheck and build); it is not yet committed or released.
+(tests, typecheck and build); at that time it was not yet committed or released.
 
 ### Architecture and privacy
 
@@ -330,8 +340,8 @@ strict reproducibility: the run completed through VERIFY, not COMPLETE; nine mod
 token measurements; one agent invocation has an aggregate mismatch; runtime agent IDs are
 opaque; two Claude model spellings are distinct and never silently merged; starting worktrees
 were uncommitted; and a full launch-time file hash manifest is missing. Create the separate
-annotation to expose these limitations; it does not modify the baseline. No actual measured
-optimization savings exist yet.
+annotation to expose these limitations; it does not modify the baseline. This baseline alone
+does not establish measured optimization savings.
 
 ### Mapping and analysis
 
@@ -346,14 +356,31 @@ workflow totals and are not assigned to an agent.
 `--models tokenomics\config\phase2\model-normalization.example.json` opts into rules
 `{ "rules": [{ "alias": "...", "canonical": "...", "source": "..." }] }`. The supplied
 example has an empty rule list and therefore merges nothing, including the two Claude spellings.
-Add only explicitly justified rules; originals and rule source remain in the analysis. Model
-identity includes provider; request/response spelling disagreements are visible. Model-level
-tool calls are unavailable, not zero.
+Add only explicitly justified rules; originals and rule source remain in the analysis. For
+example, a rule can map `"alias": "example-alias"` to `"canonical": "example-model"` with
+an evidence-backed `"source"`. Canonical targets are also recognized as canonical names.
+Matching is exact and an alias rule takes precedence if its alias is another rule's target.
+No mapping is inferred and an unmapped identifier is not necessarily invalid.
+
+Each call has one `modelStatusCounts` category: `unmapped` if either emitted name is not
+covered by a supplied configuration, otherwise `normalized` if an alias was changed, otherwise
+`canonical`. If no configuration is supplied the category is `unconfigured`, while a call
+with neither name is `missing`. The unrecognized count is unavailable (`null`) without a
+configuration; with one, it counts `unmapped` calls. An explicitly empty rule list therefore
+marks supplied names unmapped. The response name determines the model group when present,
+otherwise the request name does; both raw names are retained separately in `originalModels`.
+Model identity includes provider; request/response spelling disagreements are visible.
+Workflow/model and model counts include attributed and unattributed calls; agent/model counts
+include only attributed calls. Model, agent/model and workflow/model `toolCalls` values are
+unavailable (`null`), not zero: the analysis does not
+establish tool-to-model attribution. Workflow counts reflect observed tool spans, while agent
+counts include only spans attributed to that agent; their numeric zeros mean no such spans were
+observed, not that telemetry is necessarily complete. Historical reports are not rewritten.
 
 Analysis reports input, output, derived total, cache-read, cache-write, cache-creation and
 reasoning measurements; model and failed calls, tool calls where observed, invocations and
 ancestry-based delegations; input per measured call and per invocation; agent input share and
-repeated call/invocation patterns. Cache and reasoning values are not added again to totals.
+repeated call/invocation patterns. The subset rules in section 5.1 apply to these totals.
 Partial invocation ratios are marked. Repetition and delegation are metadata observations, not
 proof of redundant work or cause. Recommendations rank measured high-input agents and can call
 out explicitly mapped `sdlc-orchestrator`, `implementation`, and `test-verification` targets;
@@ -389,9 +416,9 @@ change caused a difference.
 - `not-comparable`: explain failed or unverifiable hard checks; no difference or savings figures
   are presented in text. Raw side measurements may still be shown. No savings claim is made.
 
-A missing metric is `null` in JSON and `unavailable` in text, never an invented zero. Sums of
-partially measured values retain measured and unavailable counts and are partial, not complete
-totals. A difference requires values on both sides; a zero baseline makes the percentage
+The measurement states in section 5 also apply to comparison: partially measured sums retain
+measured and unavailable counts and are partial, not complete totals. A difference requires
+values on both sides; a zero baseline makes the percentage
 unavailable even if an absolute difference exists. An absent agent or model row is unavailable
 for that side, not assumed zero. Per-execution means require complete measurements for every
 execution. A total token measurement requires measured input and output. Coverage and negative
@@ -456,8 +483,8 @@ npm.cmd run tokenomics:optimize -- report --id comparison-001 --format json
 
 If `add-run` is used, ingest that run and supply its manifest too; otherwise it makes the example
 comparison incomplete. `analyze` accepts repeated `--execution-id` values or exactly one
-`--baseline`; it writes an analysis-only JSON report. `report` renders stored **comparison**
-reports, not analysis-only reports. Use distinct report names on reruns. `--manifest-dir` selects
+`--baseline`; it writes an analysis-only JSON report. `report` renders stored comparison and
+analysis-only reports; analysis-only reports are labelled unverified. Use distinct report names on reruns. `--manifest-dir` selects
 an alternate manifest directory for `compare` and for v2 report revalidation. `--mapping` and
 `--models` must be supplied again when reopening a v2 report if those files were pinned. For
 other baselines use `annotation create --file`
@@ -474,9 +501,7 @@ Baseline: baseline-001       Experiment: experiment-001
 Validity: comparable         Model distribution changed: no
 Workflow total: baseline 1,000; optimized 800; savings 200 (20.00%)
 Coverage: baseline 10/10; optimized 10/10
-Agent example: baseline 1,000; optimized 800; savings 200
 Quality: human review unavailable; token reduction is not evidence of quality
-Recommendation: human-investigate measured input; cause is not established
 ```
 
 With a material model shift or partial measurements, the same arithmetic would instead be labelled
@@ -490,17 +515,17 @@ integrity states, measurements and missing values, negative and zero-denominator
 model differences, report generation and immutable/no-overwrite behavior; see
 `tests/unit/tokenomics-optimization/` and `tests/fixtures/tokenomics/phase2/`. Run `npm.cmd test`,
 `npm.cmd run typecheck`, and `npm.cmd run build` to verify the current worktree. Tests with
-invented fixtures are not real savings evidence. Per-model tool calls are unavailable; incomplete
-telemetry and the provisional baseline restrict attribution. Phase 3 evaluation/scoring is not
-implemented. The existing Phase 1 caveat about exporters emitting zero for missing provider counts
-also applies: such a zero cannot be distinguished during ingestion.
+invented fixtures are not real savings evidence. Incomplete telemetry and the provisional
+baseline restrict attribution. The evidence evaluator in section 14 does not produce an
+independently verified quality score. The Phase 1 caveat about exporters emitting zero for missing
+provider counts also applies: such a zero cannot be distinguished during ingestion.
 
 
 ## 13. Clean Baseline v2
 
 ### Status and frozen scope
 
-The Clean Baseline v2 infrastructure plan was approved 2026-12-29. **PREPARE WORKTREES ONLY AFTER separate human approval; all six benchmark executions also require separate approval.** This documentation is not that approval. No commit, push, merge or rebase is authorized; pushing `benchmark/base` requires explicit approval. Preserve existing dirty work and data. Phase 2 is not complete/frozen yet: after infrastructure verification and approval and six validated runs, produce the final results/coverage/quality report and freeze Phase 2 except critical fixes. Phase 3 is separate and unimplemented. No real v2 comparison has been made; this section claims no benchmark or savings.
+The Clean Baseline v2 infrastructure plan was approved 2026-12-29. This advanced benchmark plan is not a prerequisite for the v1 analysis-only report in section 14. **PREPARE WORKTREES ONLY AFTER separate human approval; all six benchmark executions also require separate approval.** This documentation is not that approval. No commit, push, merge or rebase is authorized; pushing `benchmark/base` requires explicit approval. Preserve existing dirty work and data. The plan called for a final results/coverage/quality report and a Phase 2 freeze except critical fixes after infrastructure verification, approval and six validated runs. At the time of the plan, Phase 3 was separate and unimplemented; the later evidence evaluator is described in section 14. This section presents no real v2 comparison or savings results.
 
 D1-D6: use metric-specific eligibility below; end each run at draft PR creation and record subsequent human review, approval/rejection, merge and blockers separately; use the approved product base; perform three baseline and three optimized runs with the same story, frozen acceptance criteria and wording, starting commits, workflow and agent scope, declared model configuration and telemetry mechanism, with fresh clean worktrees and sessions; retain every run and report individual results and variability; use isolated per-run telemetry; and snapshot an explicit safe allow-list. Only intended optimization configuration differences are permitted. Account for Jira/GitHub side effects. Do not copy workflow state or capture secrets, identities, personal instructions/memory, prompts/responses or audit logs.
 
@@ -650,4 +675,112 @@ Files: 79
 Repository product: d94751a… (dirty: true)
 ```
 
-Quality, acceptance, review and delivery evidence are self-declared; model selection is declared rather than independently verified. User-level customizations, plugins and memory are not captured. Same-story prior artifacts already exist in starting commits, and previous run PRs/branches may be visible; fresh worktrees do not remove those effects. Orchestrator model `Auto` can shift observed model distribution by more than 5 percentage points, blocking eligibility. The snapshot deny/secret scan is a safeguard, not complete privacy proof. No real v2 comparison has yet been performed.
+Quality, acceptance, review and delivery evidence are self-declared; model selection is declared rather than independently verified. User-level customizations, plugins and memory are not captured. Same-story prior artifacts already exist in starting commits, and previous run PRs/branches may be visible; fresh worktrees do not remove those effects. Orchestrator model `Auto` can shift observed model distribution by more than 5 percentage points, blocking eligibility. The snapshot deny/secret scan is a safeguard, not complete privacy proof. This section presents no real v2 comparison.
+
+## 14. Tokenomics v1: scoped ingestion and evidence-based reporting
+
+**Source:** Tokenomics v1 capability request; no Jira requirement ID was assigned. Jira
+`EPMCDMETST-52015` identifies a historical execution, not a requirement for this capability.
+Examples in this section are illustrative; they are not telemetry or evaluation evidence.
+
+### Scoped ingestion
+
+For a new isolated execution, specify all three flags `--trace-ids`, `--started-at` and
+`--ended-at`; timestamps require an explicit timezone and the start-time window is inclusive.
+Provide comma-separated, nonzero 32-hex-digit trace IDs. Record the source, selected trace IDs,
+window, and ingest summary independently: an execution ID is a label, not proof of isolation.
+Legacy ingestion without selection remains available but warns that it is unscoped.
+
+```powershell
+npm.cmd run tokenomics -- ingest --file <telemetry.jsonl> --execution-id example-run --trace-ids aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --started-at 2026-01-01T00:00:00Z --ended-at 2026-01-01T01:00:00Z --data-dir tokenomics\data\v1-example
+```
+
+In scoped ingestion, the first occurrence of each trace/span ID is used consistently for
+selection and ancestry; later duplicates are counted separately. The summary distinguishes
+excluded traces, out-of-window spans, missing start times, duplicate input spans, retained
+attribution-only ancestors and missing ancestors. Out-of-window or timestamp-less ancestors
+are retained solely to resolve parent context and are excluded from measured totals. Other
+out-of-window or timestamp-less spans are not ingested. Selecting a trace and window does not
+guarantee that unrelated activity within both is absent. A parent associated with another
+execution is treated as a broken chain rather than used to assign an agent.
+
+Re-ingestion with the same execution, Jira correlation and selection role is idempotent.
+A span already associated with a different execution, Jira correlation or context-only role
+is rejected before any append. Invalid input and empty selections are rejected. Baselines
+require matching records and a store without corrupt or outdated records; baseline and report
+names are create-only. Existing v2 raw-file isolation and window checks are unchanged, so a
+filtered subset or retained out-of-window ancestor may be ineligible for v2 comparison.
+
+### Explicit evaluation evidence
+
+The standalone evaluator accepts a JSON object with `executionId` and optional `requirements`,
+`tests`, `acceptance` and `agents` arrays. Every item requires a unique `id` within its
+category, an explicit `outcome` (`pass`, `fail`, or `unavailable`) and nonempty `provenance`.
+An optional `agentId` must be accompanied by `agentProvenance`; agent outcome items require
+both. IDs and links are never inferred from telemetry or workflow expectations. Test items may
+also include integer `exitCode` and nonnegative integer `passed` and `failed`; a `pass` with a
+nonzero exit code or failed count is rejected. Unknown fields, duplicate IDs and invalid
+outcomes are rejected. Missing or empty categories are unavailable, not passed.
+Each category retains its legacy availability status and reports an outcome (`passed`, `failed`,
+`partial`, or `unavailable`), supplied-assertion counts, evidence status and a reason. A missing
+category is `not-supplied`; an explicit empty array is `empty`; supplied unavailable outcomes
+make evidence `incomplete`. A failure takes precedence over unavailable outcomes, which remain
+visible in the counts and evidence status. Passing and unavailable assertions without failures
+yield `partial`; all unavailable assertions without a failure signal yield `unavailable`. A
+positive test `failed` count is an explicit failure signal even if that item's overall outcome
+is unavailable; a nonzero exit code alone is not interpreted as a failed test.
+
+The overall summary applies the same failure precedence across categories and flags missing or
+unavailable evidence separately. An overall `passed` means all four categories contain only
+passing supplied assertions, not that every expected requirement, test, criterion or agent was
+supplied. Expected-evidence coverage is always `unknown`; no inventory is inferred.
+
+```json
+{
+  "executionId": "example-run",
+  "requirements": [{ "id": "example-requirement", "outcome": "pass", "provenance": "example review" }],
+  "tests": [{ "id": "unit-tests", "outcome": "pass", "provenance": "example test output", "exitCode": 0, "passed": 1, "failed": 0 }],
+  "acceptance": [{ "id": "example-criterion", "outcome": "unavailable", "provenance": "example evidence review" }],
+  "agents": [{ "id": "example-outcome", "outcome": "fail", "provenance": "example review", "agentId": "example-agent", "agentProvenance": "example agent log" }]
+}
+```
+
+These are supplied assertions, not independently verified test results. Reported outcome counts
+cover only supplied items; they do not prove that the full requirement or acceptance-criteria
+universe was provided. The summary is not an independently verified overall score. Keep evidence metadata free of
+credentials, personal information, prompts, response content and other sensitive material.
+
+### Consolidated report
+
+`consolidate` analyzes one existing execution and writes a create-only JSON report. It includes
+token and measurement-coverage data, agent and model breakdowns, unattributed counts, elapsed
+duration, optional explicitly sourced quality evidence, and limitations. Optional `--mapping`
+and `--models` use the existing evidence-backed mapping and normalization files.
+
+```powershell
+npm.cmd run tokenomics:optimize -- consolidate --execution-id example-run --report example-report --evidence <evidence.json> --started-at 2026-01-01T00:00:00Z --ended-at 2026-01-01T01:00:00Z --pauses <pauses.json> --data-dir tokenomics\data\v1-example --reports-dir tokenomics\reports\v1-example
+npm.cmd run tokenomics:optimize -- report --id example-report --format text --reports-dir tokenomics\reports\v1-example
+npm.cmd run tokenomics:optimize -- report --id example-report --format json --reports-dir tokenomics\reports\v1-example
+```
+
+If both duration flags are omitted, the report uses timestamps from the matching run manifest's
+reproducibility metadata when available. If either flag is supplied, both are required; values
+from different sources are never mixed. The report records the source and retains the original
+timezone-qualified timestamps. Missing, invalid or reversed execution timestamps make duration
+unavailable with a reason; telemetry or file modification times are not substitutes.
+
+A pause file is a JSON array of `{ "startedAt": "...", "endedAt": "...", "provenance": "..." }`
+objects. Intervals must be positive, non-overlapping and within the execution window. Missing or
+invalid pause information makes recorded pause and adjusted duration unavailable with a reason,
+without discarding a valid elapsed duration. An explicit empty array subtracts zero supplied
+intervals. Pause-adjusted duration subtracts only supplied intervals and is **not active-work
+time**. Durations are in milliseconds, potentially fractional; arithmetic uses JavaScript number
+precision. Timestamps and pauses are supplied metadata, not independently verified.
+
+The report is analysis-only: it does not compare executions or make savings claims. Reopened
+analysis-only reports are labelled unverified; existing v2 comparisons retain their independent
+revalidation rules. An unset telemetry status is not evidence that a call succeeded. Previously
+captured telemetry, snapshots and reports are not rewritten or retroactively isolated.
+Saved reports retain their original normalization results. Older v2 comparison reports whose
+stored analysis differs from current analysis can fail strict revalidation; they are not
+silently rewritten.

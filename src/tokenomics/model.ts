@@ -78,6 +78,8 @@ export type AgentDisplayNameSource = 'description-prefix';
 /** One persisted line of `executions.jsonl`. Contains metadata only — never prompt/response content. */
 export interface SpanRecord {
   schemaVersion: typeof SPAN_RECORD_SCHEMA_VERSION;
+  /** Out-of-window ancestor retained for attribution, not for metrics. */
+  attributionOnly?: true;
   /** `${traceId}:${spanId}` — the de-duplication key. */
   recordId: string;
   /** Caller-supplied grouping key (e.g. one SDLC workflow run); defaults to the trace ID. */

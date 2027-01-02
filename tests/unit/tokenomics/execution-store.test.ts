@@ -54,6 +54,15 @@ describe('ExecutionStore', () => {
     expect(result.duplicateLines).toBe(1);
     expect(result.corruptLines).toBe(2);
   });
+
+  it('rejects conflicting execution or attribution roles before appending any records', () => {
+    const store = new ExecutionStore(dataDir);
+    const records = syntheticRecords({ executionId: 'run-1' });
+    store.append([records[0]]);
+    expect(() => store.append([records[1], { ...records[0], executionId: 'run-2' }])).toThrow(/conflicts/);
+    expect(() => store.append([{ ...records[0], attributionOnly: true }])).toThrow(/selection role/);
+    expect(store.readAll().records).toEqual([records[0]]);
+  });
 });
 
 describe('baseline snapshots', () => {
@@ -83,6 +92,8 @@ describe('baseline snapshots', () => {
     const file = writeReportFile(reportsDir, 'report-1', { ok: true });
     expect(existsSync(file)).toBe(true);
     expect(file).toBe(join(reportsDir, 'report-1.json'));
+    expect(() => writeReportFile(reportsDir, 'report-1', { ok: false })).toThrow(/will not be overwritten/);
+    expect(JSON.parse(readFileSync(file, 'utf-8'))).toEqual({ ok: true });
   });
 });
 

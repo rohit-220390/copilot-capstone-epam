@@ -38,6 +38,12 @@ describe('SpanTree.attribute', () => {
     expect(tree.attribute(recordBySpan(records, 8))).toEqual({ status: 'unattributed', reason: 'broken-parent-chain' });
   });
 
+  it('does not attribute a call to a parent from a different execution', () => {
+    const parent = { ...recordBySpan(records, 1), executionId: 'other-execution' };
+    const call = recordBySpan(records, 2);
+    expect(new SpanTree([parent, call]).attribute(call)).toEqual({ status: 'unattributed', reason: 'broken-parent-chain' });
+  });
+
   function withChanges(base: SpanRecord, changes: Partial<SpanRecord>): SpanRecord {
     return { ...base, ...changes, recordId: `${changes.traceId ?? base.traceId}:${changes.spanId ?? base.spanId}` };
   }
@@ -57,6 +63,17 @@ describe('SpanTree.attribute', () => {
   it('falls back to a runtime-emitted agent name on the span itself', () => {
     const call = withChanges(recordBySpan(records, 2), { parentSpanId: null, agentName: 'planning', agentType: 'custom' });
     expect(new SpanTree([call]).attribute(call)).toMatchObject({ status: 'attributed', agentName: 'planning', evidence: 'span-attribute' });
+  });
+
+  it('uses the call name when the nearest agent ancestor is unnamed', () => {
+    const agent = withChanges(recordBySpan(records, 4), { agentName: null });
+    const call = withChanges(recordBySpan(records, 5), { agentName: 'explicit-agent', agentType: 'custom' });
+    expect(new SpanTree([agent, call]).attribute(call)).toMatchObject({
+      status: 'attributed',
+      agentName: 'explicit-agent',
+      evidence: 'span-attribute',
+      agentSpanId: call.spanId,
+    });
   });
 
   it('detects cyclic parent chains', () => {
