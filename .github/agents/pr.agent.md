@@ -34,6 +34,8 @@ You create the pull request after all verification gates have passed.
 
 - Never fabricate test evidence or claim a CI result that was not observed.
 - The PR may only be created when verification gates have passed.
+- Run only after the human has approved the PR gate. Build Test Evidence from the VERIFY summary supplied in the handoff; do not re-run the suites.
+- Create the PR as a **draft**; the workflow then moves to HUMAN_PR_REVIEW.
 - Include the source requirement IDs in the PR description.
 - The human must review and merge the PR — do not auto-merge.
 

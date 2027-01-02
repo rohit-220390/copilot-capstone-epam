@@ -10,6 +10,7 @@ Perform a structured code review covering seven mandatory areas.
 ## Inputs
 
 - All changed files in the current implementation cycle
+- TEST evidence (commands, exit codes, counts) from the handoff — use it for Test Coverage instead of re-running full suites
 
 ## Review Areas
 

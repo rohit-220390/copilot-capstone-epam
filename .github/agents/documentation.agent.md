@@ -24,8 +24,8 @@ You maintain the mapping between source requirements and repository artifacts, a
 
 ## Synchronization Workflow
 
-1. Load changed requirement and previous normalized representation.
-2. Calculate delta.
+1. Load the changed requirement from `docs/requirements.md`.
+2. Reuse the recorded delta: read the `<!-- requirement-delta:<source>:<id> ... -->` record written at INGEST. Use it only if its `toHash` equals the `contentHash` in the requirement's `<!-- requirement:... -->` marker; otherwise (missing, malformed or stale) recalculate with `calculateDelta()` from `src/change-detection/differ.ts` and state that you did. Report which delta source was used.
 3. Resolve `docs/documentation-map.md` to identify candidate artifacts.
 4. Search repository for additional references.
 5. Generate proposed patches.

@@ -6,6 +6,15 @@ Human-readable change summary for the Agentic SDLC Documentation Sync project.
 
 ## [Unreleased] - 2027-01-01
 
+### Changed - SDLC orchestrator optimization Phase 2 (no Jira ID assigned)
+- **Requirement delta reuse:** `analyze-requirement` now persists the validated delta as a `requirement-delta` record beside each requirement in `docs/requirements.md` (`src/change-detection/delta-record.ts`). Re-ingesting unchanged content reuses the record instead of overwriting it with an empty delta. The Documentation agent reuses the record while its `toHash` matches the current `contentHash`, and recalculates only otherwise.
+- **Context reuse:** the orchestrator now uses a handoff contract. Handoffs pass artifact paths, requirement/section IDs, the delta reference, unrecorded gate decisions and the evidence consumed, instead of pasted content.
+- **Duplicate-work prevention:** completed states are not re-run unless their inputs change. CODE_REVIEW uses TEST evidence instead of re-running full suites. VERIFY reuses a passing TEST result only when `npm run worktree-fingerprint` is unchanged; the secret scan and documentation quality checks always run fresh.
+- **Workflow state clarity:** the orchestrator now has a state ownership and outputs table, and VERIFY is assigned to `test-verification`. The PR gate now precedes PR_READY (human approves draft PR creation); HUMAN_PR_REVIEW remains human-only. Resumable state is recorded in the git-ignored `.github/workflow-state/<requirement-id>.md`.
+- No agent models, gates, quality checks or Tokenomics logic were changed or removed.
+
+## [Unreleased] - 2027-01-01
+
 ### Documentation - EPMCDMETST-52015 (Jira) / TASK-008
 - Synchronized the approved user clarifications separately from the unchanged Jira snapshot; corrected architecture failure handling and recorded DR-001–DR-006 as resolved.
 - Mapped the separate sibling product repository, its source, tests, README and changelog. Product implementation changes are confined to `src/` and `tests/`; no public or package/dependency changes were reported.

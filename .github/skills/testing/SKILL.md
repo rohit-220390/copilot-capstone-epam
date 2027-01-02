@@ -33,6 +33,7 @@ description: Use when generating or running unit tests, integration tests, docum
 ## Rules
 
 - Never fabricate test output. Only report actual results.
+- Evidence reuse: a TEST result may be reused at VERIFY only if `npm run worktree-fingerprint` is unchanged since it was recorded and the command exited 0. The secret scan and documentation quality checks always run fresh at VERIFY.
 - Integration tests use mocked HTTP in CI; real calls only for demo.
 - Every behavior change needs at least one happy-path and one failure test.
 - Report: command executed, exit code, relevant output.

@@ -19,7 +19,7 @@ description: Use when mapping requirement changes to repository documentation, p
 ## Synchronization Workflow
 
 1. **Load** — Get the changed requirement and its previous version.
-2. **Delta** — Calculate what changed (added/removed/modified fields).
+2. **Delta** — Reuse the `requirement-delta` record in `docs/requirements.md` when its `toHash` matches the requirement's current `contentHash`; otherwise calculate what changed (added/removed/modified fields) and state that it was recalculated.
 3. **Map** — Look up `docs/documentation-map.md` for affected artifacts.
 4. **Search** — Scan the repository for additional references to the requirement ID.
 5. **Patch** — Generate proposed documentation updates.

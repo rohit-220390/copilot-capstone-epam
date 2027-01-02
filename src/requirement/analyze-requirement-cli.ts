@@ -3,7 +3,12 @@ import { loadEnvFile } from '../env.js';
 import { loadJiraConfig, getIssue } from '../integrations/jira/jira-adapter.js';
 import { normalizeJiraIssue } from './normalizer.js';
 import type { NormalizedRequirement } from './model.js';
-import { calculateDelta } from '../change-detection/differ.js';
+import {
+  formatDeltaRecord,
+  parseDeltaRecord,
+  resolveRequirementDelta,
+  type RequirementDeltaRecord,
+} from '../change-detection/delta-record.js';
 
 loadEnvFile();
 
@@ -35,9 +40,11 @@ async function fetchNormalized(args: CliArgs): Promise<NormalizedRequirement> {
 
 const REQUIREMENTS_FILE = 'docs/requirements.md';
 
-function findPreviousEntry(source: string, sourceId: string): NormalizedRequirement | undefined {
-  if (!existsSync(REQUIREMENTS_FILE)) return undefined;
-  const content = readFileSync(REQUIREMENTS_FILE, 'utf-8');
+function readRequirementsFile(): string {
+  return existsSync(REQUIREMENTS_FILE) ? readFileSync(REQUIREMENTS_FILE, 'utf-8') : '';
+}
+
+function findPreviousEntry(content: string, source: string, sourceId: string): NormalizedRequirement | undefined {
   const marker = `<!-- requirement:${source}:${sourceId} `;
   const start = content.indexOf(marker);
   if (start === -1) return undefined;
@@ -56,7 +63,7 @@ function formatAcceptanceCriteria(criteria: string[]): string {
   return `**Acceptance Criteria:**\n${lines}`;
 }
 
-function upsertEntry(requirement: NormalizedRequirement): void {
+function upsertEntry(requirement: NormalizedRequirement, deltaRecord: RequirementDeltaRecord): void {
   const marker = `<!-- requirement:${requirement.source}:${requirement.sourceId} `;
   const section = [
     `### ${requirement.sourceId} (${requirement.source})`,
@@ -67,6 +74,7 @@ function upsertEntry(requirement: NormalizedRequirement): void {
     '',
     formatAcceptanceCriteria(requirement.acceptanceCriteria),
     '',
+    formatDeltaRecord(deltaRecord),
     `${marker}${JSON.stringify(requirement)} -->`,
     '',
   ].join('\n');
@@ -85,13 +93,21 @@ function upsertEntry(requirement: NormalizedRequirement): void {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  const previous = findPreviousEntry(args.source, args.id);
+  const existing = readRequirementsFile();
+  const previous = findPreviousEntry(existing, args.source, args.id);
+  const recorded = parseDeltaRecord(existing, args.source, args.id);
   const current = await fetchNormalized(args);
-  const delta = calculateDelta(previous, current);
+  const { record, reused } = resolveRequirementDelta(previous, current, recorded);
+  const { delta } = record;
 
-  upsertEntry(current);
+  upsertEntry(current, record);
 
   console.log(`Updated ${REQUIREMENTS_FILE} for ${args.source}:${args.id}`);
+  console.log(
+    reused
+      ? `Delta: reused recorded delta (content unchanged since ${record.fromHash ?? 'first ingest'})`
+      : 'Delta: calculated',
+  );
   console.log(`Impact: ${delta.impactType}`);
   if (delta.modified.length > 0) console.log(`Modified fields: ${delta.modified.join(', ')}`);
   if (delta.added.length > 0) console.log(`Added: ${delta.added.join(', ')}`);

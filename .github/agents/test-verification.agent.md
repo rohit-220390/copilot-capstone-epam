@@ -23,6 +23,14 @@ You execute tests and quality checks to produce verification evidence that gates
 - Execute: test and build commands
 - No: git commit/PR, external API access, source code edits
 
+## States Owned
+
+- **TEST**: Run the unit, integration and security test suites for the implemented changes. Before running, record `npm run worktree-fingerprint`. Return each suite's command, exit code and pass/fail counts, together with the fingerprint.
+- **VERIFY**: Produce the verification summary defined by the `verify-release` prompt with overall **PASS** or **FAIL**. The secret scan and documentation quality checks always run fresh at VERIFY. A TEST suite result may be reused only when all of these hold; otherwise re-run it:
+  - the current `npm run worktree-fingerprint` value equals the one recorded with the TEST evidence,
+  - the same command was run at TEST and exited 0.
+  Label each reused result "reused from TEST" with its fingerprint.
+
 ## Rules
 
 - Never fabricate test results. Only report actual command output.

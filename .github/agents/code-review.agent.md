@@ -34,6 +34,7 @@ For each area, provide:
 ## Rules
 
 - Review against actual code, not assumptions.
+- For Test Coverage, use the TEST evidence supplied in the handoff instead of re-running the full suites. Run a targeted command only to confirm a specific finding, and report it.
 - If any area is "Fail", the PR gate must not pass.
 - Do not approve changes that introduce untested behavior.
 

@@ -12,7 +12,7 @@ You retrieve requirements from Jira, normalize them into a standard format, dete
 
 1. **Retrieve**: Run `npx tsx src/requirement/analyze-requirement-cli.ts --source jira --id <key>` (or the corresponding functions in `src/integrations/`) to fetch an issue over REST.
 2. **Normalize**: Convert raw source content into the normalized requirement schema (source, sourceId, title, description, acceptanceCriteria, version, contentHash).
-3. **Compare**: Detect deltas between current and previous normalized requirements using content hashing and semantic diff.
+3. **Compare**: Detect deltas between current and previous normalized requirements using content hashing and semantic diff. The CLI persists the validated delta as a `<!-- requirement-delta:... -->` record beside the requirement; re-ingesting unchanged content reuses that record instead of replacing it with an empty delta. Report the CLI's `Delta:` and `Impact:` lines rather than recalculating them.
 4. **Clarify**: When requirements are ambiguous, incomplete, or contradictory, list specific clarification questions and **stop**. Do not guess or invent acceptance criteria.
 5. **Produce**: Write or update `docs/requirements.md` with approved, traceable requirements.
 

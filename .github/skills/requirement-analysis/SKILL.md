@@ -28,7 +28,7 @@ interface NormalizedRequirement {
 1. Compare source version/update metadata against last known version.
 2. If version changed, normalize current and previous content.
 3. Compute canonical content hash (strip volatile metadata before hashing).
-4. Produce a semantic delta: `{ added: [], removed: [], modified: [] }`.
+4. Produce a semantic delta: `{ added: [], removed: [], modified: [] }`. The `analyze-requirement` CLI persists it as `<!-- requirement-delta:<source>:<id> {source, sourceId, fromHash, toHash, delta} -->` beside the requirement. Downstream agents reuse this record while `toHash` equals the current `contentHash`. Re-ingesting unchanged content keeps the recorded delta.
 5. Classify impact: `documentation-only | architecture-impacting | code-impacting | test-impacting | unclear`.
 6. Do not trigger implementation for metadata-only changes.
 

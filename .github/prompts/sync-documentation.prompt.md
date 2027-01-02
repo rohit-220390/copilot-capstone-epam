@@ -9,12 +9,12 @@ Analyze the requirement change and synchronize affected repository documentation
 
 ## Inputs
 
-- Changed requirement (current and previous normalized versions)
+- Changed requirement (current normalized version and its `requirement-delta` record in `docs/requirements.md`)
 - `docs/documentation-map.md` — requirement-to-artifact mapping
 
 ## Steps
 
-1. Calculate the requirement delta.
+1. Reuse the `requirement-delta` record for the requirement in `docs/requirements.md` when its `toHash` matches the requirement's current `contentHash`; otherwise calculate the delta and say so.
 2. Look up affected artifacts in `docs/documentation-map.md`.
 3. Search the repository for additional references to the requirement ID.
 4. Generate proposed documentation patches.
