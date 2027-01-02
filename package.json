@@ -14,6 +14,7 @@
     "lint": "eslint src/ tests/",
     "secret-scan": "tsx src/security/secret-scan-cli.ts",
     "worktree-fingerprint": "tsx src/validation/worktree-fingerprint-cli.ts",
+    "evals": "tsx src/evals/evals-cli.ts",
     "analyze-requirement": "tsx src/requirement/analyze-requirement-cli.ts",
     "tokenomics": "tsx src/tokenomics/tokenomics-cli.ts",
     "tokenomics:optimize": "tsx src/tokenomics/optimization/optimization-cli.ts"

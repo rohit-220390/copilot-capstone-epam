@@ -4,6 +4,14 @@ Human-readable change summary for the Agentic SDLC Documentation Sync project.
 
 <!-- Entries added by the PR Agent -->
 
+## [Unreleased] - 2027-01-02
+
+### Added - Evals V1 deterministic evaluation (no Jira ID assigned)
+- Added `npm run evals` (`run`, `report`, `verify`, `list`, `rules`) to evaluate the current repository state for one requirement with 30 deterministic rules across the nine functional agents, the orchestrator role and repository scope. No LLM judge, network access, database or new dependency.
+- Results, standalone HTML reports and an append-only index are written create-only under git-ignored `evals/` paths, with SHA-256 integrity verification, deterministic reuse and an append-only ruleset lock. See [Evals V1](./evals.md).
+- Reports a deterministic pass rate and evaluation coverage separately; neither is an overall AI quality score. Approval declarations are not treated as authenticated, and the IMPLEMENTATION event gate reports record counts only.
+- No changes to Tokenomics V1, agent instructions, prompts, skills or hooks.
+
 ## [Unreleased] - 2027-01-01
 
 ### Changed - SDLC orchestrator optimization Phase 2 (no Jira ID assigned)

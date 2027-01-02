@@ -8,6 +8,10 @@ coverage/
 .github/workflow-state/
 tokenomics/data/
 tokenomics/reports/
+evals/results/
+evals/reports/
+evals/index.jsonl
+evals/index.jsonl.lock
 *.log
 .DS_Store
 Thumbs.db

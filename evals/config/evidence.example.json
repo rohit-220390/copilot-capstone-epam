@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "requirement": { "source": "jira", "sourceId": "EXAMPLE-1" },
+  "executionId": "example-run-001",
+  "workflow": {
+    "completedThrough": "VERIFY",
+    "provenance": "example: last work state completed successfully (not an approval gate)"
+  },
+  "verification": [
+    {
+      "id": "unit",
+      "kind": "unit-tests",
+      "root": "product",
+      "command": "npm test",
+      "outcome": "pass",
+      "exitCode": 0,
+      "passed": 1,
+      "failed": 0,
+      "worktreeFingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+      "recordedAt": "2027-01-01T10:00:00Z",
+      "provenance": "example: copied from the VERIFY summary"
+    },
+    {
+      "id": "doc-quality",
+      "kind": "documentation-quality",
+      "root": "orchestrator",
+      "command": null,
+      "outcome": "pass",
+      "exitCode": null,
+      "passed": null,
+      "failed": null,
+      "recordedAt": "2027-01-01T10:05:00Z",
+      "provenance": "example: documentation quality section of the VERIFY summary"
+    },
+    {
+      "id": "secret-scan",
+      "kind": "secret-scan",
+      "root": "orchestrator",
+      "command": "npm run secret-scan",
+      "outcome": "pass",
+      "exitCode": 0,
+      "passed": null,
+      "failed": null,
+      "recordedAt": "2027-01-01T10:06:00Z",
+      "provenance": "example: secret scan output in the VERIFY summary"
+    }
+  ],
+  "codeReview": {
+    "verdict": "Approve",
+    "areas": [
+      { "area": "correctness", "status": "Pass" },
+      { "area": "security", "status": "Pass" },
+      { "area": "error-handling", "status": "Pass" },
+      { "area": "test-coverage", "status": "Pass" },
+      { "area": "code-clarity", "status": "Pass" },
+      { "area": "dry", "status": "Pass" },
+      { "area": "dependency-safety", "status": "Pass" }
+    ],
+    "provenance": "example: code review summary returned to the orchestrator"
+  },
+  "approvals": [
+    {
+      "id": "approval-requirements",
+      "gate": "REQUIREMENTS_APPROVAL",
+      "decision": "approved",
+      "source": "human-recorded",
+      "recordedAt": "2027-01-01T09:00:00Z",
+      "provenance": "example: recorded by the approver; declarations are not authenticated"
+    }
+  ],
+  "delivery": {
+    "draftPr": "not-created",
+    "provenance": "example: workflow stopped before PR_READY"
+  }
+}
